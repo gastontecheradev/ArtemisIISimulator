@@ -86,7 +86,7 @@ const m = (km: number, d = 0): string => formatNumber(km * 1000, d);
 
 function objective(l: Locale): GuideContent {
   return {
-    title: L(l, 'MISSION OBJECTIVE', 'OBJETIVO DE LA MISIÓN'),
+    title: L(l, 'Mission objective', 'Objetivo de la misión'),
     sections: [
       {
         title: L(l, 'Primary goal', 'Meta principal'),
@@ -190,7 +190,7 @@ function stages(l: Locale): GuideContent {
   const met = (s: number): string => formatMet(s);
   const T = (s: number): string => formatTMinus(s, l);
   return {
-    title: L(l, 'MISSION STAGES', 'ETAPAS DE LA MISIÓN'),
+    title: L(l, 'Mission stages', 'Etapas de la misión'),
     sections: [
       {
         title: L(l, 'Before liftoff: the terminal count', 'Antes del despegue: la cuenta final'),
@@ -266,7 +266,7 @@ function budget(l: Locale): GuideContent {
   const orionCapability = idealDv(ENGINES.MAIN, orionFull, MASS.esmProp);
   const orionPlanned = P.burns.E7.dv.prograde + P.burns.E8.dv.prograde + P.burns.E9.dv.prograde;
   return {
-    title: L(l, 'BUDGET', 'PRESUPUESTO'),
+    title: L(l, 'Budget', 'Presupuesto'),
     sections: [
       {
         title: L(l, 'Δv budget: what each stage can give and what the plan spends', 'Presupuesto de Δv: lo que puede dar cada etapa y lo que gasta el plan'),
@@ -326,7 +326,7 @@ function budget(l: Locale): GuideContent {
 
 function power(l: Locale): GuideContent {
   return {
-    title: L(l, 'POWER MANAGEMENT', 'MANEJO DE ENERGÍA'),
+    title: L(l, 'Power management', 'Manejo de energía'),
     sections: [
       {
         title: L(l, 'Where the power comes from', 'De dónde sale la energía'),
@@ -364,7 +364,7 @@ function power(l: Locale): GuideContent {
 function ship(l: Locale): GuideContent {
   const srbMax = Math.max(...SRB_THRUST_PROFILE.map(([, f]) => f));
   return {
-    title: L(l, 'ABOUT THE SPACECRAFT', 'ACERCA DE LA NAVE'),
+    title: L(l, 'About the spacecraft', 'Acerca de la nave'),
     sections: [
       {
         title: L(l, 'The stack, bottom to top', 'El apilado, de abajo hacia arriba'),
@@ -476,7 +476,7 @@ function ship(l: Locale): GuideContent {
 
 function docs(l: Locale): GuideContent {
   return {
-    title: L(l, 'NASA DOCUMENTATION', 'DOCUMENTACIÓN DE NASA'),
+    title: L(l, 'NASA documentation', 'Documentación de NASA'),
     sections: [
       {
         title: L(l, 'Mission pages', 'Páginas de la misión'),

@@ -16,9 +16,12 @@ export function StartScreen({ onCredits }: { onCredits: () => void }): JSX.Eleme
   return (
     <div className="modal intro">
       <div className="modal-card intro-card">
-        <h2>ARTEMIS II SIMULATOR</h2>
+        <header className="card-bar">
+          <span>Artemis II Simulator</span>
+          <span className="card-bar-aux">LC‑39B · {t0}</span>
+        </header>
         <p>{t('start.intro')}</p>
-        <dl className="end-stats">
+        <dl className="spec">
           <dt>{t('start.flyby')}</dt>
           <dd>{formatNumber(FLYBY_ALTITUDE_TARGET)} km</dd>
           <dt>{t('start.duration')}</dt>
@@ -36,16 +39,16 @@ export function StartScreen({ onCredits }: { onCredits: () => void }): JSX.Eleme
           {t('start.demo', { t0, warp: DEMO_WARP })}
         </label>
         <div className="end-actions">
-          <button className="tb-btn on" onClick={() => startMission({ autoCrew, tutorial: false })}>
+          <button className="btn primary" onClick={() => startMission({ autoCrew, tutorial: false })}>
             {t('start.go')}
           </button>
-          <button className="tb-btn" onClick={() => startMission({ autoCrew: false, tutorial: true })}>
+          <button className="btn" onClick={() => startMission({ autoCrew: false, tutorial: true })}>
             {t('start.tutorial')}
           </button>
-          <button className="tb-btn" onClick={() => setIntro('guides')}>
+          <button className="btn ghost" onClick={() => setIntro('guides')}>
             {t('start.guides')}
           </button>
-          <button className="tb-btn" onClick={onCredits}>
+          <button className="btn ghost" onClick={onCredits}>
             {t('start.credits')}
           </button>
         </div>

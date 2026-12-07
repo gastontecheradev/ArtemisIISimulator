@@ -15,7 +15,12 @@ export function GuideViewer(): JSX.Element | null {
   return (
     <div className="modal guide" onClick={() => setGuide(null)}>
       <div className="modal-card guide-card" onClick={(e) => e.stopPropagation()}>
-        <span className="end-kicker">{t('gd.title')}</span>
+        <header className="card-bar">
+          <span>{t('gd.title')}</span>
+          <span className="card-bar-aux">
+            {i + 1} / {GUIDE_IDS.length}
+          </span>
+        </header>
         <h2>{g.title}</h2>
         {g.sections.map((sec) => (
           <section key={sec.title} className="guide-section">
@@ -63,14 +68,14 @@ export function GuideViewer(): JSX.Element | null {
             {sec.note && <p className="dim">{sec.note}</p>}
           </section>
         ))}
-        <div className="end-actions">
-          <button className="tb-btn" disabled={i <= 0} onClick={() => setGuide(GUIDE_IDS[i - 1])}>
-            ◄ {t(`gd.${GUIDE_IDS[Math.max(0, i - 1)]}`)}
+        <div className="end-actions guide-nav">
+          <button className="btn sm" disabled={i <= 0} onClick={() => setGuide(GUIDE_IDS[i - 1])}>
+            ‹ {t(`gd.${GUIDE_IDS[Math.max(0, i - 1)]}`)}
           </button>
-          <button className="tb-btn" disabled={i >= GUIDE_IDS.length - 1} onClick={() => setGuide(GUIDE_IDS[i + 1])}>
-            {t(`gd.${GUIDE_IDS[Math.min(GUIDE_IDS.length - 1, i + 1)]}`)} ►
+          <button className="btn sm" disabled={i >= GUIDE_IDS.length - 1} onClick={() => setGuide(GUIDE_IDS[i + 1])}>
+            {t(`gd.${GUIDE_IDS[Math.min(GUIDE_IDS.length - 1, i + 1)]}`)} ›
           </button>
-          <button className="tb-btn on" onClick={() => setGuide(null)}>
+          <button className="btn sm primary" onClick={() => setGuide(null)}>
             {t('gd.close')}
           </button>
         </div>
@@ -85,23 +90,28 @@ export function GuidesMenu(): JSX.Element {
   return (
     <div className="modal intro">
       <div className="modal-card intro-card">
-        <span className="end-kicker">ARTEMIS II</span>
-        <h2>{t('gd.title')}</h2>
+        <header className="card-bar">
+          <span>{t('gd.title')}</span>
+          <span className="card-bar-aux">Artemis II Simulator</span>
+        </header>
         <p>{t('gd.intro')}</p>
         <div className="guide-menu">
           {GUIDE_IDS.map((id, i) => (
             <button key={id} className="guide-btn" onClick={() => setGuide(id)}>
               <span className="guide-n">{i + 1}</span>
-              {t(`gd.${id}`)}
+              <span className="guide-name">{t(`gd.${id}`)}</span>
+              <span className="guide-go" aria-hidden="true">
+                ›
+              </span>
             </button>
           ))}
         </div>
         <div className="end-actions">
-          <button className="tb-btn on" onClick={() => setIntro('start')}>
-            {t('gd.continue')} ►
+          <button className="btn primary" onClick={() => setIntro('start')}>
+            {t('gd.continue')} ›
           </button>
-          <button className="tb-btn" onClick={() => setIntro('lang')}>
-            ◄ {t('gd.back')}
+          <button className="btn ghost" onClick={() => setIntro('lang')}>
+            ‹ {t('gd.back')}
           </button>
         </div>
       </div>

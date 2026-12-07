@@ -5,16 +5,18 @@ export function LanguageScreen(): JSX.Element {
   return (
     <div className="modal intro">
       <div className="modal-card intro-card lang-card">
-        <h2>ARTEMIS II SIMULATOR</h2>
-        <h3>LANGUAGE · IDIOMA</h3>
+        <header className="card-bar">
+          <span>Artemis II Simulator</span>
+          <span className="card-bar-aux">Language · Idioma</span>
+        </header>
         <div className="lang-buttons">
-          <button className="guide-btn lang-btn" onClick={() => chooseLanguage('en')}>
-            <span className="guide-n">EN</span>
-            ENGLISH
+          <button className="lang-btn" onClick={() => chooseLanguage('en')}>
+            <span className="lang-code">EN</span>
+            <span className="lang-name">English</span>
           </button>
-          <button className="guide-btn lang-btn" onClick={() => chooseLanguage('es')}>
-            <span className="guide-n">ES</span>
-            ESPAÑOL
+          <button className="lang-btn" onClick={() => chooseLanguage('es')}>
+            <span className="lang-code">ES</span>
+            <span className="lang-name">Español</span>
           </button>
         </div>
         <p className="dim intro-foot">

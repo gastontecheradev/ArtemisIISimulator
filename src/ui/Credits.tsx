@@ -26,8 +26,11 @@ export function Credits({ onClose }: { onClose: () => void }): JSX.Element {
   const assets = parseAssets(assetsMd);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <h2>{t('cr.title')}</h2>
+      <div className="modal-card credits-card" onClick={(e) => e.stopPropagation()}>
+        <header className="card-bar">
+          <span>{t('cr.title')}</span>
+          <span className="card-bar-aux">Artemis II Simulator</span>
+        </header>
         <p>{t('cr.nasa')}</p>
         {assets.length > 0 ? (
           <ul className="credit-list">
@@ -54,9 +57,11 @@ export function Credits({ onClose }: { onClose: () => void }): JSX.Element {
           </a>
         </p>
         <p className="dim">{t('cr.font')}</p>
-        <button className="tb-btn on" onClick={onClose}>
-          {t('cr.close')}
-        </button>
+        <div className="end-actions">
+          <button className="btn primary" onClick={onClose}>
+            {t('cr.close')}
+          </button>
+        </div>
       </div>
     </div>
   );

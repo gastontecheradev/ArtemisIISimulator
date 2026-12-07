@@ -28,19 +28,15 @@ export function EndScreen({ s, onCredits }: { s: SimState; onCredits: () => void
             <p>{o.text}</p>
             <p className="end-banner-note">{t('end.note')}</p>
             <div className="end-actions">
-              <button className="tb-btn on" onClick={showIntro}>
+              <button className="btn primary" onClick={showIntro}>
                 {t('end.restart')}
               </button>
-              <button className="tb-btn" onClick={onCredits}>
+              <button className="btn" onClick={onCredits}>
                 {t('vw.credits')}
               </button>
             </div>
           </div>
         </div>
-        <i className="screw tl" />
-        <i className="screw tr" />
-        <i className="screw bl" />
-        <i className="screw br" />
       </div>
     </div>
   );

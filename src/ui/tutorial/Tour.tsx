@@ -146,13 +146,13 @@ export function Tour({ s, index }: { s: SimState; index: number }): JSX.Element 
         <div className="tour-body">{step.body}</div>
         {step.until && <p className={done ? 'tour-status ok' : 'tour-status'}>{done ? t('tour.done') : t('tour.waiting')}</p>}
         <div className="tour-actions">
-          <button className="tb-btn" disabled={index === 0} onClick={() => setTour(index - 1)}>
+          <button className="btn sm" disabled={index === 0} onClick={() => setTour(index - 1)}>
             {t('tour.prev')}
           </button>
-          <button className={step.until ? 'tb-btn' : 'tb-btn on'} onClick={() => setTour(last ? null : index + 1)}>
+          <button className={step.until ? 'btn sm' : 'btn sm primary'} onClick={() => setTour(last ? null : index + 1)}>
             {last ? t('tour.finish') : step.until ? t('tour.skip') : t('tour.next')}
           </button>
-          <button className="tb-btn tour-exit" onClick={() => setTour(null)}>
+          <button className="btn sm ghost tour-exit" onClick={() => setTour(null)}>
             {t('tour.exit')}
           </button>
         </div>
