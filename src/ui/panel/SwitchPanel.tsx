@@ -93,10 +93,6 @@ function Plate({ id, title, children, wide = false }: { id: string; title: strin
       <span className="plate-id">{id}</span>
       <span className="plate-title">{title}</span>
       <div className="plate-switches">{children}</div>
-      <i className="screw tl" />
-      <i className="screw tr" />
-      <i className="screw bl" />
-      <i className="screw br" />
     </div>
   );
 }
