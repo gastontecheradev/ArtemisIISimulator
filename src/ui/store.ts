@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { CameraMode, ViewDim, ViewSettings } from '../render/scene';
 import { advance } from '../sim/advance';
-import { pause, play, reset, setSwitch, setWarp } from '../sim/commands';
+import { pause, play, reset, setSwitch, setWarp, slowForLiftoff } from '../sim/commands';
 import { MISSION_PARAMS } from '../sim/mission/params';
 import { Locale } from '../sim/i18n';
 import { SimState, createStore } from '../sim/state';
@@ -24,17 +24,26 @@ const skipIntro = ['met', 'auto', 'warp', 'tour'].some((k) => query.has(k));
 const queryLang = query.get('lang');
 if (queryLang === 'es' || queryLang === 'en') setUiLocale(queryLang);
 
+/**
+ * Flies a running state up to MET `met` with the integrator, as if the frames had passed (nothing is
+ * placed by hand: the log, the jettisoned parts and the propellant are the flown ones).
+ */
+function flyTo(s: SimState, met: number): SimState {
+  let f = s;
+  while (f.t < met && !f.outcome) {
+    // In short segments, so the active procedure and the jettisoned parts keep advancing.
+    const next = advance(f, Math.min(600, met - f.t), Infinity);
+    if (next === f) break;
+    f = next;
+  }
+  return f;
+}
+
 function initialState(): SimState {
   let s = reset(MISSION_PARAMS);
   const met = Number(query.get('met'));
   if (query.has('met') && met > s.t) {
-    let f = play(setSwitch(s, 'autoCrew', true));
-    while (f.t < met && !f.outcome) {
-      // In short segments, so the active procedure and the jettisoned parts keep advancing.
-      const next = advance(f, Math.min(600, met - f.t), Infinity);
-      if (next === f) break;
-      f = next;
-    }
+    const f = flyTo(play(setSwitch(s, 'autoCrew', true)), met);
     if (f.outcome) return f;
     s = pause(setSwitch(f, 'autoCrew', false));
   }
@@ -195,20 +204,30 @@ export function showIntro(): void {
 }
 
 /**
- * Simulation speed of the demonstration mode. With the automatic crew the warp does not drop to ×1
- * at T‑33 s, so the demo keeps it from the start of the terminal count until the user changes it.
+ * Simulation speed of the demonstration mode once the rocket clears the tower (before that, ×1, to
+ * watch the liftoff). It keeps it until the user changes it: with the automatic crew the warp does not
+ * drop before E4 and E5.
  */
 export const DEMO_WARP = 10;
 
 /**
+ * MET at which the demonstration mode is shown: 5 s before liftoff (Gastón's choice, so the demo does
+ * not wait through the terminal count). The count before it is flown, not skipped: the RS‑25 are
+ * already running (they start at T‑6.36 s).
+ */
+export const DEMO_START = -5;
+
+/**
  * Starts a new mission at the start of the terminal count (T‑10 min). With `tutorial` it starts
- * paused and with the guided tour; the demonstration mode (`autoCrew`) starts running at DEMO_WARP.
+ * paused and with the guided tour; the demonstration mode (`autoCrew`) flies the count up to
+ * DEMO_START and starts running there at ×1, rising on its own to DEMO_WARP once the tower is cleared.
  */
 export function startMission(opts: { autoCrew: boolean; tutorial: boolean }): void {
   act(() => {
     const s = reset(MISSION_PARAMS, { autoCrew: opts.autoCrew });
     if (opts.tutorial) return s;
-    return play(opts.autoCrew ? setWarp(s, DEMO_WARP) : s);
+    if (!opts.autoCrew) return play(s);
+    return slowForLiftoff(flyTo(play(s), DEMO_START), DEMO_WARP);
   });
   tour.set(opts.tutorial ? 0 : null);
   intro.set(null);

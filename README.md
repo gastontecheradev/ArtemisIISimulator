@@ -21,9 +21,9 @@ Open the address shown in the terminal. First you pick the language; then the gu
 
 - **Start the mission** and fly it yourself.
 - Take the **guided tutorial**, which explains the spacecraft, the panel, the launch pad and the terminal count, and walks you through liftoff and the first burn.
-- Turn on **demo mode**, where the automatic crew flies everything, from T‑10 min at ×10.
+- Turn on **demo mode**, where the automatic crew flies everything; it opens at T‑5 s, with the terminal count already flown, runs at ×1 until the rocket clears the tower and then at ×10.
 
-Every mission starts on the launch pad at T‑10 min, with the rocket on the Mobile Launcher.
+Every mission starts on the launch pad at T‑10 min, with the rocket on the Mobile Launcher (demo mode flies that count before showing it).
 
 ## How to fly
 

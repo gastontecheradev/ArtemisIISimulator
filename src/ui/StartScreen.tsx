@@ -4,15 +4,17 @@ import { formatDuration, formatNumber, formatTMinus } from '../sim/format';
 import { COUNT_START } from '../sim/mission/countdown';
 import { MISSION_PARAMS } from '../sim/mission/params';
 import { useLocale, useT } from './i18n';
-import { DEMO_WARP, setIntro, startMission } from './store';
+import { DEMO_START, DEMO_WARP, setIntro, startMission } from './store';
 
 /** Start screen: what it is, how to fly it and how to begin (always on the pad, at T‑10 min). */
 export function StartScreen({ onCredits }: { onCredits: () => void }): JSX.Element {
   const t = useT();
+  const locale = useLocale();
   const [autoCrew, setAutoCrew] = useState(false);
   const n = MISSION_PARAMS.nominal;
-  // The mission and the demonstration start at the start of the terminal count.
-  const t0 = formatTMinus(COUNT_START, useLocale());
+  // The mission starts at the start of the terminal count; the demonstration, just before liftoff.
+  const t0 = formatTMinus(COUNT_START, locale);
+  const demoT0 = formatTMinus(DEMO_START, locale);
   return (
     <div className="modal intro">
       <div className="modal-card intro-card">
@@ -36,7 +38,7 @@ export function StartScreen({ onCredits }: { onCredits: () => void }): JSX.Eleme
         <p className="dim">{t('start.keys')}</p>
         <label className="intro-check">
           <input type="checkbox" checked={autoCrew} onChange={(e) => setAutoCrew(e.target.checked)} />
-          {t('start.demo', { t0, warp: DEMO_WARP })}
+          {t('start.demo', { t0: demoT0, warp: DEMO_WARP })}
         </label>
         <div className="end-actions">
           <button className="btn primary" onClick={() => startMission({ autoCrew, tutorial: false })}>
