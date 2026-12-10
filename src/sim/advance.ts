@@ -629,7 +629,13 @@ function breakpoints(d: Draft): Breakpoint[] {
       mark(x, 'E1', x.ship.r, 0);
       logTo(x, 'EVENT', tr('log.liftoff'), 'E1');
     });
-    once('asc:pitch', S.pitchStart, (x) => logTo(x, 'INFO', tr('log.pitch')));
+    once('asc:pitch', S.pitchStart, (x) => {
+      logTo(x, 'INFO', tr('log.pitch'));
+      // Tower cleared: back to the warp that was waiting for the liftoff to be watched at ×1
+      // (slowForLiftoff, the demonstration mode), unless the crew changed it.
+      if (x.warpRestore !== null && x.clock.warp === 1) x.clock = { ...x.clock, warp: x.warpRestore };
+      x.warpRestore = null;
+    });
     // Only splits the segment: the guidance law changes form at this instant.
     once('asc:turn', S.pitchEnd, () => undefined);
     once('asc:burnout', S.srbBurnout, (x) => {

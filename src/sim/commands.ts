@@ -39,6 +39,15 @@ export function setWarp(s: SimState, warp: number): SimState {
   return w === s.clock.warp ? s : { ...s, clock: { ...s.clock, warp: w }, warpRestore: null };
 }
 
+/**
+ * Runs at ×1 to watch the liftoff and returns on its own to `warp` when the rocket clears the tower
+ * (the demonstration mode, which starts just before liftoff). For use before the tower is cleared;
+ * changing the warp by hand cancels the return.
+ */
+export function slowForLiftoff(s: SimState, warp: number): SimState {
+  return { ...setWarp(s, 1), warpRestore: setWarp(s, warp).clock.warp };
+}
+
 export const reset = (params: MissionParams, opts: InitOptions = {}): SimState =>
   produce(createInitialState(params, opts), () => undefined);
 

@@ -1,14 +1,16 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { advance } from '../src/sim/advance';
 import { play, reset, setWarp } from '../src/sim/commands';
 import { WARP_LEVELS } from '../src/sim/constants';
 import { formatSpan, formatTMinus } from '../src/sim/format';
+import { ASCENT_SEQUENCE } from '../src/sim/mission/ascent';
 import { COUNTDOWN, COUNT_START, MET_ALS } from '../src/sim/mission/countdown';
 import { MISSION_PARAMS } from '../src/sim/mission/params';
 import { SimState } from '../src/sim/state';
 import { guideContent } from '../src/ui/guides/content';
-import { CAMERA_MODES, DEMO_WARP, simStore, startMission } from '../src/ui/store';
+import { CAMERA_MODES, DEMO_START, DEMO_WARP, simStore, startMission } from '../src/ui/store';
 import { TourStep, TourView, tourSteps } from '../src/ui/tutorial/steps';
 
 // --- The interface as written in the source -------------------------------------------------
@@ -157,14 +159,40 @@ describe('guided tutorial', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('the demonstration mode starts at T‑10 min with the automatic crew and its warp; the tutorial, paused', () => {
+  it('the demonstration mode starts just before liftoff, with the count flown and the automatic crew, at ×1 until the tower is cleared; the tutorial, paused at T‑10 min', () => {
     expect(WARP_LEVELS).toContain(DEMO_WARP);
+    expect(DEMO_START).toBeGreaterThan(COUNT_START);
+    expect(DEMO_START).toBeLessThan(0);
     startMission({ autoCrew: true, tutorial: false });
     let s = simStore.getState();
-    expect(s.t).toBe(COUNT_START);
+    expect(s.t).toBe(DEMO_START);
     expect(s.switches.autoCrew).toBe(true);
     expect(s.clock.running).toBe(true);
-    expect(s.clock.warp).toBe(DEMO_WARP);
+    // At ×1 to watch the liftoff, and at its warp on its own once the tower is cleared.
+    const tower = ASCENT_SEQUENCE.pitchStart;
+    expect(s.clock.warp).toBe(1);
+    expect(advance(s, tower - 0.5 - s.t, Infinity).clock.warp).toBe(1);
+    const cleared = advance(s, tower + 0.5 - s.t, Infinity);
+    expect(cleared.t).toBe(tower + 0.5);
+    expect(cleared.clock.warp).toBe(DEMO_WARP);
+    expect(cleared.warpRestore).toBeNull();
+    // A warp chosen by hand before that cancels the return.
+    expect(advance(setWarp(s, 100), tower + 0.5 - s.t, Infinity).clock.warp).toBe(100);
+    // The normal mission has nothing waiting: dropped to ×1 at T‑33 s, it stays there after the tower.
+    let normal = advance(play(setWarp(reset(MISSION_PARAMS), DEMO_WARP)), -COUNT_START, Infinity);
+    expect(normal.t).toBe(MET_ALS);
+    normal = advance(normal, tower + 0.5 - normal.t, Infinity);
+    expect(normal.t).toBe(tower + 0.5);
+    expect(normal.clock.warp).toBe(1);
+    // Flown, not placed: the state is the one of flying the count from T‑10 min in one go, with its log.
+    const flown = advance(play(reset(MISSION_PARAMS, { autoCrew: true })), DEMO_START - COUNT_START, Infinity);
+    expect(flown.t).toBe(DEMO_START);
+    expect(s.propulsion.prop).toEqual(flown.propulsion.prop);
+    expect(s.ascentEngines).toEqual(flown.ascentEngines);
+    expect(s.log.length).toBe(flown.log.length);
+    expect(s.log.length).toBeGreaterThan(reset(MISSION_PARAMS).log.length);
+    // Still on the pad.
+    expect(s.ascentEngines).not.toContain('SRB');
     startMission({ autoCrew: false, tutorial: true });
     s = simStore.getState();
     expect(s.t).toBe(COUNT_START);
