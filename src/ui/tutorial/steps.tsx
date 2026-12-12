@@ -236,18 +236,34 @@ function steps(l: Locale): TourStep[] {
       target: 'view-2d',
       title: es ? 'MAPA 2D' : '2D MAP',
       body: es ? (
-        <p>Un mapa del sistema Tierra‑Luna visto desde arriba (desde el norte), con la Tierra a la derecha y la Luna a la izquierda. En el marco rotante la Tierra y la Luna quedan quietas y la nave avanza sobre el plan nominal, dibujado tenue. Con la rueda se hace zoom, arrastrando se mueve y con doble clic se vuelve a ver toda la misión. Con <b>MARCO · INERCIAL</b> se ve desde un punto fijo del espacio: la Luna recorre su órbita y el contorno punteado marca dónde va a estar cuando llegue la nave.</p>
+        <>
+          <p>Un mapa del sistema Tierra‑Luna visto desde arriba (desde el norte), con la Tierra a la derecha y la Luna a la izquierda. En el marco rotante la Tierra y la Luna quedan quietas y la nave avanza sobre el plan nominal, dibujado tenue.</p>
+          <p className="not-phone">Con la rueda se hace zoom, arrastrando se mueve y con doble clic se vuelve a ver toda la misión. Con <b>MARCO · INERCIAL</b> se ve desde un punto fijo del espacio: la Luna recorre su órbita y el contorno punteado marca dónde va a estar cuando llegue la nave.</p>
+          <p className="only-phone">El encuadre sigue a la misión: empieza en la órbita terrestre, pasa a toda la misión, muestra el entorno lunar en el sobrevuelo, vuelve a toda la misión y termina otra vez en la órbita terrestre. Pellizcá para hacer zoom y arrastrá para mover cuando quieras; con dos toques se vuelve al encuadre de la etapa. Con <b>MARCO · INERCIAL</b> se ve desde un punto fijo del espacio: la Luna recorre su órbita y el contorno punteado marca dónde va a estar cuando llegue la nave.</p>
+        </>
       ) : (
-        <p>A map of the Earth‑Moon system seen from above (from the north), with the Earth on the right and the Moon on the left. In the rotating frame the Earth and the Moon stay still and the spacecraft moves along the faint nominal plan. Use the wheel to zoom, drag to pan and double‑click to see the whole mission again. With <b>FRAME · INERTIAL</b> you see it from a fixed point in space instead: the Moon travels along its orbit, and the dotted outline shows where it will be when the spacecraft arrives.</p>
+        <>
+          <p>A map of the Earth‑Moon system seen from above (from the north), with the Earth on the right and the Moon on the left. In the rotating frame the Earth and the Moon stay still and the spacecraft moves along the faint nominal plan.</p>
+          <p className="not-phone">Use the wheel to zoom, drag to pan and double‑click to see the whole mission again. With <b>FRAME · INERTIAL</b> you see it from a fixed point in space instead: the Moon travels along its orbit, and the dotted outline shows where it will be when the spacecraft arrives.</p>
+          <p className="only-phone">The view follows the mission: it starts on the Earth orbit, widens to the whole mission, shows the lunar vicinity during the flyby, widens again and ends back on the Earth orbit. Pinch to zoom and drag to pan whenever you like; a double tap brings back the stage's view. With <b>FRAME · INERTIAL</b> you see it from a fixed point in space instead: the Moon travels along its orbit, and the dotted outline shows where it will be when the spacecraft arrives.</p>
+        </>
       ),
     },
     {
       target: 'view-3d',
       title: es ? 'VISTA 3D' : '3D VIEW',
       body: es ? (
-        <p>La nave de cerca y a escala real. Acá se ve cómo se desprenden los boosters, la torre de escape y cada etapa. Arrastrá para girar la cámara. La columna de la derecha muestra el entorno terrestre visto desde arriba; cuando la nave se acerca a la Luna pasa al entorno lunar.</p>
+        <>
+          <p>La nave de cerca y a escala real. Acá se ve cómo se desprenden los boosters, la torre de escape y cada etapa. Arrastrá para girar la cámara.</p>
+          <p className="not-phone">La columna de la derecha muestra el entorno terrestre visto desde arriba; cuando la nave se acerca a la Luna pasa al entorno lunar.</p>
+          <p className="only-phone">La columna de la izquierda tiene play, pausa y la velocidad de simulación, para no tener que abrir el panel.</p>
+        </>
       ) : (
-        <p>The spacecraft up close and at real scale. Here you can watch the boosters, the launch abort system and each stage come off. Drag to orbit the camera. The column on the right shows the Earth vicinity seen from above; when the spacecraft gets close to the Moon it switches to the lunar vicinity.</p>
+        <>
+          <p>The spacecraft up close and at real scale. Here you can watch the boosters, the launch abort system and each stage come off. Drag to orbit the camera.</p>
+          <p className="not-phone">The column on the right shows the Earth vicinity seen from above; when the spacecraft gets close to the Moon it switches to the lunar vicinity.</p>
+          <p className="only-phone">The column on the left holds play, pause and the simulation speed, so you don't have to open the panel.</p>
+        </>
       ),
     },
     {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { ViewDim, createTrajectoryView, effectiveCameraMode, insetTarget } from '../render/scene';
+import { ViewDim, ViewSettings, createTrajectoryView, effectiveCameraMode, insetTarget } from '../render/scene';
 import { setWarp, tick, togglePlay } from '../sim/commands';
 import { WARP_LEVELS } from '../sim/constants';
 import { SimState } from '../sim/state';
@@ -48,13 +48,24 @@ function Group<T extends string>({ title, options, value, onChange, press }: Gro
 }
 
 /** Canvas of one view: creates the renderer and destroys it on unmount. Only the map drives the passage of time. */
-function Canvas({ dim, className }: { dim: ViewDim; className?: string }): JSX.Element {
+/** `mapStages`: the map's framing follows the mission's stage (phone layout, see scene.ts `phoneMapStage`). */
+function Canvas({ dim, className, mapStages = false }: { dim: ViewDim; className?: string; mapStages?: boolean }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
+  // Read by the draw loop every frame: a ref, so changing it does not rebuild the view.
+  const stagesRef = useRef(mapStages);
+  stagesRef.current = mapStages;
   useEffect(() => {
     if (!ref.current) return;
+    let cache: { from: ViewSettings; stages: boolean; value: ViewSettings } | null = null;
+    const getSettings = (): ViewSettings => {
+      const from = getViewSettings(dim);
+      const stages = stagesRef.current;
+      if (!cache || cache.from !== from || cache.stages !== stages) cache = { from, stages, value: stages ? { ...from, mapStages: true } : from };
+      return cache.value;
+    };
     const handle = createTrajectoryView(ref.current, dim, {
       getState: simStore.getState,
-      getSettings: () => getViewSettings(dim),
+      getSettings,
       // Only one view drives the passage of time; the advance goes through sim/commands.
       onFrame: dim === '2d' ? (dt) => simStore.dispatch((s) => tick(s, dt)) : undefined,
     });
@@ -104,40 +115,47 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
   return (
     <>
       <section className="pane pane-2d" data-tour="view-2d">
-        <Canvas dim="2d" />
+        <Canvas dim="2d" mapStages={phone} />
         <MapHud s={s} />
         <div className="toolbar">
-          {/* Only with the phone layout (styles.css): the views fill the screen and this opens the panel. */}
-          <div className="tb-group panel-toggle">
-            <button className="tb-btn on" onClick={onPanel}>
-              {t('vw.panel')}
-            </button>
-          </div>
-          <span className="pane-title">{t('vw.map')}</span>
-          <Group
-            title={t('vw.frame')}
-            options={[
-              { id: 'rotating', label: t('vw.rotating') },
-              { id: 'inertial', label: t('vw.inertial') },
-            ]}
-            value={view.mapFrame}
-            onChange={(mapFrame) => setViewState({ mapFrame })}
-          />
-          <div className="tb-group">
-            <button className="tb-btn" onClick={onGuides}>
-              {t('vw.guides')}
-            </button>
-            <button className="tb-btn" onClick={onTutorial}>
-              {t('vw.tutorial')}
-            </button>
-            <button className="tb-btn" onClick={onCredits}>
-              {t('vw.credits')}
-            </button>
+          {/* Only with the phone layout (styles.css): the views fill the screen and this opens the panel.
+              A key of its own, apart from the rest: the cyan of the displays' page band, two displays drawn. */}
+          <button className="panel-key" onClick={onPanel} title={t('vw.panelTitle')}>
+            <svg className="panel-key-icon" viewBox="0 0 26 14" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="11" height="12.5" rx="1.5" />
+              <rect x="14.25" y="0.75" width="11" height="12.5" rx="1.5" />
+              <path d="M3.5 4.5h5.5M3.5 7h5.5M3.5 9.5h3.5M17 4.5h5.5M17 7h5.5M17 9.5h3.5" />
+            </svg>
+            <span>{t('vw.panel')}</span>
+          </button>
+          {/* The rest of the toolbar: `display: contents` except on a phone, where it is the column next to the key. */}
+          <div className="tb-rest">
+            <span className="pane-title">{t('vw.map')}</span>
+            <Group
+              title={t('vw.frame')}
+              options={[
+                { id: 'rotating', label: t('vw.rotating') },
+                { id: 'inertial', label: t('vw.inertial') },
+              ]}
+              value={view.mapFrame}
+              onChange={(mapFrame) => setViewState({ mapFrame })}
+            />
+            <div className="tb-group">
+              <button className="tb-btn" onClick={onGuides}>
+                {t('vw.guides')}
+              </button>
+              <button className="tb-btn" onClick={onTutorial}>
+                {t('vw.tutorial')}
+              </button>
+              <button className="tb-btn" onClick={onCredits}>
+                {t('vw.credits')}
+              </button>
+            </div>
           </div>
         </div>
         <div className="legend">
           <span className="hint" title={t(view.mapFrame === 'rotating' ? 'vw.hintMap' : 'vw.hintMapInertial')}>
-            {t('vw.hintMapZoom')}
+            {t(phone ? 'vw.hintMapZoomPhone' : 'vw.hintMapZoom')}
           </span>
         </div>
       </section>

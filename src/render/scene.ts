@@ -57,6 +57,11 @@ export interface ViewSettings {
   readonly frame: 'inertial' | 'rotating';
   /** 2D map frame: rotating (Earth and Moon still) or inertial (the Moon travels along its orbit). */
   readonly mapFrame: 'inertial' | 'rotating';
+  /**
+   * 2D map only, phone layout: the framing follows the stage of the mission (`phoneMapStage`)
+   * instead of always covering the whole mission. The manual zoom still works in between.
+   */
+  readonly mapStages?: boolean;
 }
 
 export interface TrajectoryViewDeps {
@@ -95,6 +100,37 @@ const LUNAR_RADIUS = (12000 + MOON_SOI * 1.1) / 2;
  */
 export function insetTarget(s: SimState): 'earth' | 'moon' {
   return length(sub(s.ship.r, ephemerisOf(s).moon(s.t).r)) < MOON_SOI ? 'moon' : 'earth';
+}
+
+/**
+ * Half-size (km) of the Earth vicinity: the low-orbit scale until E5, the high-orbit one
+ * afterwards, and the low one again on the way back from E13 (CM/SM separation) or, if the crew
+ * does not separate, near Earth.
+ */
+function earthVicinityRadius(s: SimState): number {
+  const earth = ephemerisOf(s).earth(s.t).r;
+  const landing =
+    (s.phase === 'REGRESO' || s.phase === 'ENTRADA') &&
+    (s.vehicle.cmSeparated || length(sub(s.ship.r, earth)) < INSET_LANDING_DISTANCE);
+  const high = !landing && (s.autoBurns.E5.status === 'done' || s.autoBurns.E5.status === 'burning' || s.vehicle.icpsSeparated);
+  return high ? INSET_RADIUS_HIGH : INSET_RADIUS_LOW;
+}
+
+/**
+ * On a phone the 2D map stands in for the inset, which is not mounted there: it frames a body's
+ * vicinity, at the inset's scales, while the spacecraft is inside 90 % of it (so it is in view), and
+ * the whole mission in between. The inset switches to the Moon at the sphere of influence, where
+ * the spacecraft is still outside the lunar framing; the map waits until it is inside. With the
+ * nominal mission: Earth (low, then high orbit), whole mission, Moon, whole mission, Earth (high,
+ * then low from E13). A pure function of the state, so a `?met=` start or going back in time gets
+ * the stage of that moment.
+ */
+const MAP_STAGE_REACH = 0.9;
+export function phoneMapStage(s: SimState): { target: 'earth' | 'moon'; radius: number } | null {
+  const eph = ephemerisOf(s);
+  if (length(sub(s.ship.r, eph.moon(s.t).r)) < MAP_STAGE_REACH * LUNAR_RADIUS) return { target: 'moon', radius: LUNAR_RADIUS };
+  if (length(sub(s.ship.r, eph.earth(s.t).r)) < MAP_STAGE_REACH * INSET_RADIUS_HIGH) return { target: 'earth', radius: earthVicinityRadius(s) };
+  return null;
 }
 
 /**
@@ -379,12 +415,36 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   const overlay = createOverlay(container);
   const rig: CameraRig = is3d ? createPerspectiveRig(renderer.domElement) : createOrthoRig(renderer.domElement);
   // The inset is static. The map has zoom (wheel or pinch, towards the cursor) and can be
-  // dragged; double-click returns to the whole-mission framing.
+  // dragged; double-click returns to the whole-mission framing (on a phone, to the stage's).
   if (isInset) rig.setActive(false);
   const onDoubleClick = (): void => {
     lastCameraKey = '';
   };
-  if (isMap) renderer.domElement.addEventListener('dblclick', onDoubleClick);
+  // A double tap does the same on touch screens, where the canvas blocks the browser's gestures
+  // (touch-action: none) and not every browser turns two taps into a dblclick. Doing both is harmless.
+  let tapDown: { x: number; y: number; t: number } | null = null;
+  let lastTap: { x: number; y: number; t: number } | null = null;
+  const onTapDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') tapDown = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+  };
+  const onTapUp = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || !tapDown) return;
+    const tap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    const isTap = tap.t - tapDown.t < 250 && Math.hypot(tap.x - tapDown.x, tap.y - tapDown.y) < 10;
+    tapDown = null;
+    if (!isTap) return;
+    if (lastTap && tap.t - lastTap.t < 350 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 30) {
+      onDoubleClick();
+      lastTap = null;
+    } else {
+      lastTap = tap;
+    }
+  };
+  if (isMap) {
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
+    renderer.domElement.addEventListener('pointerdown', onTapDown);
+    renderer.domElement.addEventListener('pointerup', onTapUp);
+  }
 
   // Key of the last applied framing (invalidated on resize).
   let lastCameraKey = '';
@@ -415,7 +475,9 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   let lastEngines = '';
   let lastParams: MissionParams | null = null;
   let eventNames: ReadonlyMap<string, string> = new Map();
+  /** Map center (drawing frame): absolute, or relative to the body it follows (phone stages). */
   let mapCenter: Vec3 = ZERO;
+  let mapFollow: 'earth' | 'moon' | null = null;
   /** Ephemeris the drawn lunar orbit was built with. */
   let orbitEph: ReturnType<typeof ephemerisOf> | null = null;
   /** Heading the spacecraft is drawn with (drawing frame), smoothed between frames. */
@@ -523,14 +585,26 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const base: ViewFrame = { eph, rotating, angle: mapAngle, origin: ZERO };
     let camera: { mode: FixedMode; radius: number };
     if (isMap) {
-      const key = `map|${settings.mapFrame}|${width}x${height}|${s.params.moonAngle0Deg}`;
+      // On a phone the framing follows the mission's stage; it is only applied when the stage changes,
+      // so in between the manual zoom and pan are respected.
+      const stage = settings.mapStages ? phoneMapStage(s) : null;
+      const key = `map|${settings.mapFrame}|${width}x${height}|${s.params.moonAngle0Deg}|${stage ? `${stage.target}${stage.radius}` : 'mission'}`;
       if (key !== lastCameraKey) {
         // With the rotation, the rotating frame ends up vertical: both frames need the margins.
         // A narrow view lays the toolbar and the HUD out of the map (styles.css sets the pads to 0).
         const pad = { top: cssPx(container, '--map-pad-top', MAP_PAD_TOP), bottom: cssPx(container, '--map-pad-bottom', MAP_PAD_BOTTOM) };
-        const f = mapFraming(eph, { width, height, ...pad }, base);
-        mapCenter = f.center;
-        rig.setViewRadius(f.radius);
+        if (stage) {
+          // The body's vicinity (a circle of the stage's radius) fits in the width and the free height.
+          const k = Math.min(width, Math.max(1, height - pad.top - pad.bottom)) / 2 / stage.radius;
+          mapCenter = { x: 0, y: (pad.top - pad.bottom) / (2 * k), z: 0 };
+          mapFollow = stage.target;
+          rig.setViewRadius(Math.min(width, height) / 2 / k);
+        } else {
+          const f = mapFraming(eph, { width, height, ...pad }, base);
+          mapCenter = f.center;
+          mapFollow = null;
+          rig.setViewRadius(f.radius);
+        }
         rig.setPan(0, 0);
         lastCameraKey = key;
       }
@@ -544,12 +618,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
           lastCameraKey = 'inset|moon';
         }
       } else {
-        // From E13 (CM/SM separation) or, if the crew does not separate, near Earth.
-        const landing =
-          (s.phase === 'REGRESO' || s.phase === 'ENTRADA') &&
-          (s.vehicle.cmSeparated || length(sub(s.ship.r, earth.r)) < INSET_LANDING_DISTANCE);
-        const high = !landing && (s.autoBurns.E5.status === 'done' || s.autoBurns.E5.status === 'burning' || s.vehicle.icpsSeparated);
-        camera = { mode: 'earth', radius: high ? INSET_RADIUS_HIGH : INSET_RADIUS_LOW };
+        camera = { mode: 'earth', radius: earthVicinityRadius(s) };
         const key = `inset|${camera.radius}`;
         if (key !== lastCameraKey) {
           rig.setViewRadius(camera.radius);
@@ -596,7 +665,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const focus = (): Vec3 => {
       if (isMap) {
         const pan = rig.getPan();
-        return { x: mapCenter.x + pan.x, y: mapCenter.y + pan.y, z: 0 };
+        const body = mapFollow === 'earth' ? toDisplayFrame(earth.r, s.t, base) : mapFollow === 'moon' ? toDisplayFrame(moon.r, s.t, base) : ZERO;
+        return { x: body.x + mapCenter.x + pan.x, y: body.y + mapCenter.y + pan.y, z: 0 };
       }
       if (camera.mode === 'ship' || camera.mode === 'pad') return add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm));
       if (camera.mode === 'earth') return toDisplayFrame(earth.r, s.t, base);
@@ -863,6 +933,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       cancelAnimationFrame(raf);
       observer.disconnect();
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      renderer.domElement.removeEventListener('pointerdown', onTapDown);
+      renderer.domElement.removeEventListener('pointerup', onTapUp);
       rig.dispose();
       overlay.dispose();
       bodies.dispose();
