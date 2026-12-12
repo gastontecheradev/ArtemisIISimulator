@@ -25,7 +25,7 @@ Open the address shown in the terminal. First you pick the language; then the gu
 
 Every mission starts on the launch pad at T‑10 min, with the rocket on the Mobile Launcher (demo mode flies that count before showing it).
 
-On a phone the two views fill the screen (the 2D map above the 3D view when held upright, side by side when held sideways) and the spacecraft panel opens over them with the **PANEL** key. When the panel gets narrow, its displays lose the bezel and their tabs and side labels become the keys.
+On a phone the two views fill the screen (the 2D map above the 3D view when held upright, side by side when held sideways) and the spacecraft panel opens over them with the **PANEL** key. To the left of the 3D view, in place of the Earth-vicinity inset, a column holds play/pause and the time warp. When the panel gets narrow, its displays lose the bezel and their tabs and side labels become the keys.
 
 ## How to fly
 
