@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { formatMet } from '../../sim/format';
 import { displayPhaseLabel } from '../../sim/mission/phases';
 import { SimState } from '../../sim/state';
@@ -22,6 +22,18 @@ function Key({ action, label, press }: { action?: () => void; label?: string; pr
   );
 }
 
+/**
+ * Key drawn on the screen itself (bare displays, compact panel): the tab or the action label is
+ * the button, like a touch screen, since there is no bezel around the screen to hold the keys.
+ */
+function ScreenKey({ className, run, label, press, children }: { className: string; run: () => void; label?: string; press?: string; children: ReactNode }): JSX.Element {
+  return (
+    <button className={className} onClick={run} title={label} aria-label={label} data-press={press}>
+      {children}
+    </button>
+  );
+}
+
 function SideKeys({ actions, side }: { actions: readonly SoftAction[]; side: 'L' | 'R' }): JSX.Element {
   return (
     <div className="du-keygroup">
@@ -33,8 +45,11 @@ function SideKeys({ actions, side }: { actions: readonly SoftAction[]; side: 'L'
   );
 }
 
-/** On-screen labels of the actions, aligned with the side keys. */
-function ActionLabels({ actions, side }: { actions: readonly SoftAction[]; side: 'L' | 'R' }): JSX.Element {
+/**
+ * On-screen labels of the actions, aligned with the side keys. On a bare display (no bezel) the
+ * labels of the actions that can run are the buttons themselves.
+ */
+function ActionLabels({ actions, side, bare }: { actions: readonly SoftAction[]; side: 'L' | 'R'; bare: boolean }): JSX.Element {
   return (
     <div className={`du-actions ${side === 'L' ? 'left' : 'right'}`}>
       {Array.from({ length: SIDE_KEYS }, (_, i) => {
@@ -42,7 +57,11 @@ function ActionLabels({ actions, side }: { actions: readonly SoftAction[]; side:
         if (!a) return <span key={i} className="du-action empty" />;
         const kind = a.option ? (a.lit ? ' on' : ' off') : a.lit ? ' on lit' : ' on';
         const cls = `du-action${kind}${a.disabled ? ' disabled' : ''}${a.tone === 'command' ? ' command' : ''}`;
-        return (
+        return bare && !a.disabled ? (
+          <ScreenKey key={i} className={cls} run={a.run} label={a.label.replace('\n', ' ')} press={a.press}>
+            {a.label}
+          </ScreenKey>
+        ) : (
           <span key={i} className={cls}>
             {a.label}
           </span>
@@ -52,18 +71,18 @@ function ActionLabels({ actions, side }: { actions: readonly SoftAction[]; side:
   );
 }
 
-function Half({ s, page }: { s: SimState; page: PageId }): JSX.Element {
+function Half({ s, page, bare }: { s: SimState; page: PageId; bare: boolean }): JSX.Element {
   const def = PAGES[page];
   const actions = def.actions(s);
   const hasLeft = actions.some((a) => a.side === 'L');
   const hasRight = actions.some((a) => a.side === 'R');
   return (
     <div className={`du-half${hasLeft ? ' with-left' : ''}${hasRight ? ' with-right' : ''}`}>
-      {hasLeft && <ActionLabels actions={actions} side="L" />}
+      {hasLeft && <ActionLabels actions={actions} side="L" bare={bare} />}
       <div className="du-body">
         <def.Body s={s} />
       </div>
-      {hasRight && <ActionLabels actions={actions} side="R" />}
+      {hasRight && <ActionLabels actions={actions} side="R" bare={bare} />}
     </div>
   );
 }
@@ -72,14 +91,30 @@ function Half({ s, page }: { s: SimState; page: PageId }): JSX.Element {
 const menuSlots = (group: PageGroup): (PageId | '▲' | null)[] =>
   Array.from({ length: TOP_KEYS }, (_, i) => (i === 0 ? '▲' : (MENUS[group][i - 1] ?? null)));
 
-function Menu({ group, active, where }: { group: PageGroup; active: PageId; where: 'top' | 'bottom' }): JSX.Element {
+/** One key of a menu row: what it shows and, if it has one, what it does. */
+interface MenuKey {
+  id: PageId | '▲' | null;
+  run?: () => void;
+  label?: string;
+  press?: string;
+}
+
+function Menu({ keys, active, where, bare }: { keys: readonly MenuKey[]; active: PageId; where: 'top' | 'bottom'; bare: boolean }): JSX.Element {
   return (
     <div className={`du-menu ${where}`}>
-      {menuSlots(group).map((id, i) => (
-        <span key={i} className={id === null ? 'du-tab empty' : id === active ? 'du-tab on' : 'du-tab'}>
-          {id === null ? '' : id === '▲' ? '▲' : PAGES[id].menu}
-        </span>
-      ))}
+      {keys.map((k, i) => {
+        const cls = k.id === null ? 'du-tab empty' : k.id === active ? 'du-tab on' : 'du-tab';
+        const text = k.id === null ? '' : k.id === '▲' ? '▲' : PAGES[k.id].menu;
+        return bare && k.run ? (
+          <ScreenKey key={i} className={cls} run={k.run} label={k.label} press={k.press}>
+            {text}
+          </ScreenKey>
+        ) : (
+          <span key={i} className={cls}>
+            {text}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -91,8 +126,10 @@ function Menu({ group, active, where }: { group: PageGroup; active: PageId; wher
  * groups), and the side ones run the actions of each page. Brt and Dim set the screen brightness.
  * With `countdown`, the upper half shows Flt.Count while the rocket is on the pad and goes back to
  * its initial page at liftoff (if Flt.Count is still on screen).
+ * With `bare` (the compact panel, where room is tight) there is no bezel: the screen takes the
+ * whole unit and its tabs and action labels are the keys. Brt, Dim and the Tab knob go with the bezel.
  */
-export function DisplayUnit({ s, initial, index, countdown = false }: { s: SimState; initial: [PageId, PageId]; index: number; countdown?: boolean }): JSX.Element {
+export function DisplayUnit({ s, initial, index, countdown = false, bare = false }: { s: SimState; initial: [PageId, PageId]; index: number; countdown?: boolean; bare?: boolean }): JSX.Element {
   const t = useT();
   const ui = usePanelUi();
   const onPad = countdown && s.t < 0 && !s.outcome;
@@ -122,12 +159,15 @@ export function DisplayUnit({ s, initial, index, countdown = false }: { s: SimSt
   // and the top Count key, the half where Flt.Count goes during the terminal count.
   const tabPress = (id: PageId, bottom: boolean): string | undefined =>
     bottom && id === 'PROCS' ? 'tab-procs' : !bottom && id === 'COUNT' ? 'tab-count' : undefined;
-  const pageKeys = (group: PageGroup, setGroup: (g: PageGroup) => void, setPage: (p: PageId) => void, bottom = false): JSX.Element[] =>
-    menuSlots(group).map((id, i) => {
-      if (id === null) return <Key key={i} />;
-      if (id === '▲') return <Key key={i} action={() => setGroup(group === 'Flt' ? 'Sys' : 'Flt')} label={t('du.up')} />;
-      return <Key key={i} action={() => setPage(id)} label={PAGES[id].title} press={tabPress(id, bottom)} />;
+  const menuKeys = (group: PageGroup, setGroup: (g: PageGroup) => void, setPage: (p: PageId) => void, bottom = false): MenuKey[] =>
+    menuSlots(group).map((id) => {
+      if (id === null) return { id };
+      if (id === '▲') return { id, run: () => setGroup(group === 'Flt' ? 'Sys' : 'Flt'), label: t('du.up') };
+      return { id, run: () => setPage(id), label: PAGES[id].title, press: tabPress(id, bottom) };
     });
+  const upperKeys = menuKeys(upperGroup, setUpperGroup, setUpper);
+  const lowerKeys = menuKeys(lowerGroup, setLowerGroup, setLower, true);
+  const bezelKeys = (keys: readonly MenuKey[]): JSX.Element[] => keys.map((k, i) => <Key key={i} action={k.run} label={k.label} press={k.press} />);
 
   const setBrightness = (delta: number): void => {
     const all = [...getPanelUi().brightness];
@@ -136,18 +176,22 @@ export function DisplayUnit({ s, initial, index, countdown = false }: { s: SimSt
   };
 
   return (
-    <section className="du" data-tour="du">
-      <button className="du-corner brt" onClick={() => setBrightness(BRIGHTNESS_STEP)} title={t('du.brt')}>
-        Brt
-      </button>
-      <div className="du-keys top">{pageKeys(upperGroup, setUpperGroup, setUpper)}</div>
-      <div className="du-keys left">
-        <SideKeys actions={upperActions} side="L" />
-        <SideKeys actions={lowerActions} side="L" />
-      </div>
+    <section className={bare ? 'du bare' : 'du'} data-tour="du">
+      {!bare && (
+        <>
+          <button className="du-corner brt" onClick={() => setBrightness(BRIGHTNESS_STEP)} title={t('du.brt')}>
+            Brt
+          </button>
+          <div className="du-keys top">{bezelKeys(upperKeys)}</div>
+          <div className="du-keys left">
+            <SideKeys actions={upperActions} side="L" />
+            <SideKeys actions={lowerActions} side="L" />
+          </div>
+        </>
+      )}
       <div className="du-screen" style={brightness < 1 ? { filter: `brightness(${brightness})` } : undefined}>
-        <Menu group={upperGroup} active={upper} where="top" />
-        <Half s={s} page={upper} />
+        <Menu keys={upperKeys} active={upper} where="top" bare={bare} />
+        <Half s={s} page={upper} bare={bare} />
         <div className="du-titlebar">
           <span className="t-pages">
             <span className="t-upper">{PAGES[upper].title}</span>
@@ -162,19 +206,23 @@ export function DisplayUnit({ s, initial, index, countdown = false }: { s: SimSt
             {unacked}
           </span>
         </div>
-        <Half s={s} page={lower} />
-        <Menu group={lowerGroup} active={lower} where="bottom" />
+        <Half s={s} page={lower} bare={bare} />
+        <Menu keys={lowerKeys} active={lower} where="bottom" bare={bare} />
       </div>
-      <div className="du-keys right">
-        <SideKeys actions={upperActions} side="R" />
-        <SideKeys actions={lowerActions} side="R" />
-      </div>
-      <button className="du-corner dim" onClick={() => setBrightness(-BRIGHTNESS_STEP)} title={t('du.dim')}>
-        Dim
-      </button>
-      <div className="du-keys bottom">{pageKeys(lowerGroup, setLowerGroup, setLower, true)}</div>
-      {/* Tab knob: decorative (it moves the cursor on the real displays; there is no cursor here). */}
-      <span className="du-knob" aria-hidden="true" />
+      {!bare && (
+        <>
+          <div className="du-keys right">
+            <SideKeys actions={upperActions} side="R" />
+            <SideKeys actions={lowerActions} side="R" />
+          </div>
+          <button className="du-corner dim" onClick={() => setBrightness(-BRIGHTNESS_STEP)} title={t('du.dim')}>
+            Dim
+          </button>
+          <div className="du-keys bottom">{bezelKeys(lowerKeys)}</div>
+          {/* Tab knob: decorative (it moves the cursor on the real displays; there is no cursor here). */}
+          <span className="du-knob" aria-hidden="true" />
+        </>
+      )}
     </section>
   );
 }

@@ -11,12 +11,10 @@ export function LanguageScreen(): JSX.Element {
         </header>
         <div className="lang-buttons">
           <button className="lang-btn" onClick={() => chooseLanguage('en')}>
-            <span className="lang-code">EN</span>
-            <span className="lang-name">English</span>
+            English
           </button>
           <button className="lang-btn" onClick={() => chooseLanguage('es')}>
-            <span className="lang-code">ES</span>
-            <span className="lang-name">Español</span>
+            Español
           </button>
         </div>
         <p className="dim intro-foot">

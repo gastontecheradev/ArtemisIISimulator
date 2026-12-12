@@ -526,6 +526,46 @@ button.softkey:active {
   box-shadow: none;
 }
 
+/*
+ * Bare Display Unit (the compact panel, App.tsx `bare`): no bezel, no keys around the screen.
+ * The screen takes the whole unit with a hairline frame, and its tabs and side-key labels are
+ * the buttons, like a touch screen. Taller menu rows so the tabs are easier to hit.
+ */
+.du.bare {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.du.bare .du-screen {
+  grid-column: 1;
+  grid-row: 1;
+  grid-template-rows: 22px minmax(0, 1fr) 28px minmax(0, 1fr) 22px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--radius-s);
+  box-shadow: none;
+}
+button.du-tab {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--c-label);
+  background: transparent;
+  cursor: pointer;
+}
+button.du-tab:hover {
+  background: var(--c-hover);
+}
+button.du-action {
+  cursor: pointer;
+}
+button.du-action:hover:not(.lit) {
+  border-color: var(--c-label-dim);
+}
+
 /* ---------- Pages ---------- */
 .page {
   display: flex;
@@ -1486,6 +1526,15 @@ button.softkey:active {
 .btn.primary:hover:not(:disabled) {
   background: var(--c-key-on-hover);
 }
+/* Magenta key: the guided tutorial (magenta is the tutorial's color, like the current procedure step). */
+.btn.command {
+  border-color: var(--c-command-hi);
+  background: var(--c-command);
+  font-weight: 600;
+}
+.btn.command:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--c-command) 85%, white);
+}
 .btn.ghost {
   border-color: var(--c-line-strong);
   background: transparent;
@@ -1922,30 +1971,6 @@ button.softkey:active {
   color: var(--c-text);
   text-align: right;
 }
-/* How to fly it: numbered steps, the numbers in a dim mono column. */
-.intro-steps {
-  margin: 0 0 12px;
-  padding: 0;
-  list-style: none;
-  counter-reset: step;
-  color: var(--c-label);
-  line-height: 1.55;
-}
-.intro-steps li {
-  position: relative;
-  margin-bottom: 7px;
-  padding-left: 22px;
-  counter-increment: step;
-}
-.intro-steps li::before {
-  content: counter(step) '.';
-  position: absolute;
-  left: 0;
-  top: 0;
-  font-family: var(--font-mono);
-  color: var(--c-label-dim);
-}
-.intro-steps b,
 .intro-card p b {
   color: var(--c-value-hi);
   font-weight: 500;
@@ -2808,32 +2833,21 @@ button.ann.link.acked {
   gap: 8px;
   margin: 4px 0 16px;
 }
-/* Language: two large keys, the code in mono over the name. */
+/* Language: two large keys with the name of the language. */
 .lang-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 12px 14px;
+  padding: 14px;
   border: 1px solid transparent;
   border-radius: var(--radius-s);
   background: var(--c-key-off);
   color: var(--c-text);
   font: inherit;
+  font-size: 16px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
 .lang-btn:hover {
   background: var(--c-key-off-hover);
-}
-.lang-code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--c-label);
-}
-.lang-name {
-  font-size: 16px;
-  font-weight: 500;
 }
 /* Guides: an index, one ruled row per guide with its number in a mono column. */
 .guide-menu {
@@ -3155,7 +3169,8 @@ button.ann.link.acked {
     display: flex;
     flex-direction: column;
   }
-  .pane-2d {
+  /* On the canvas host (scene.ts reads it there), so it also applies when the pane is the container. */
+  .pane-2d .view-canvas-host {
     --map-pad-top: 0;
     --map-pad-bottom: 0;
   }
@@ -3252,5 +3267,136 @@ button.ann.link.acked {
     .pane-3d > .legend {
       grid-area: 4 / 1;
     }
+  }
+}
+
+/*
+ * ---------- Narrow panel (phones, and windows under 640 px of panel) ----------
+ * The Display Units go one under the other at a fixed height, the plates and the controller
+ * blocks wrap, and time, mission control and log stack. Font sizes do not change.
+ */
+@container panel (max-width: 640px) {
+  .du-row {
+    flex: none;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .du {
+    flex: none;
+    height: 480px;
+  }
+  .switch-panel,
+  .fc {
+    flex-wrap: wrap;
+  }
+  .bottom-row {
+    flex-direction: column;
+  }
+  .time-controls {
+    width: auto;
+  }
+  .bottom-row .event-log,
+  .bottom-row .mcc {
+    flex: none;
+  }
+}
+
+/*
+ * ---------- Phone layout ----------
+ * Portrait phones (up to 640 px wide) and landscape phones (up to 500 px high): the two views
+ * fill the screen, the 2D map above the 3D view in portrait and to its left in landscape, and
+ * the panel opens over them with the PANEL key of the map's toolbar (App.tsx `panelOpen`).
+ * Elsewhere the drawer bar and that key are hidden and the panel is always on screen.
+ */
+.drawer-bar,
+.tb-group.panel-toggle {
+  display: none;
+}
+@media (orientation: portrait) and (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+    height: 100dvh;
+  }
+  .panel-col {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    flex-direction: column;
+    border-right: 0;
+    box-shadow: none;
+  }
+  .app.panel-open .panel-col {
+    display: flex;
+  }
+  .panel {
+    flex: 1 1 auto;
+    height: auto;
+    overflow-y: auto;
+  }
+  .drawer-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 8px;
+    background: var(--c-plate);
+    border-bottom: 1px solid var(--c-frame);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--c-label);
+  }
+  .drawer-bar .tb-btn {
+    text-transform: uppercase;
+  }
+  .tb-group.panel-toggle {
+    display: flex;
+  }
+}
+/*
+ * Landscape phone: the views side by side. Each pane becomes the `view` container, so the
+ * narrow-view rules (toolbar, HUD and help in their own rows) apply to each half. The rules
+ * those queries set on the panes themselves and on the color legend are repeated here.
+ */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+  .view {
+    container: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .pane {
+    container: view / inline-size;
+    display: flex;
+    flex-direction: column;
+  }
+  .pane-3d {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--inset-w);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border-top: 0;
+    border-left: 2px solid var(--c-frame);
+  }
+  /* The inset stays in its column even on the smallest phones (the very narrow rule moves it under). */
+  .view .pane-3d > .map-inset {
+    grid-area: 1 / 2 / 4 / 3;
+    border-top: 0;
+    border-left: 2px solid var(--c-frame);
+  }
+  .view .pane-3d > .legend {
+    grid-area: 3 / 1;
+  }
+  .legend-colors {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    position: static;
+    padding: 4px 8px;
+    gap: 2px 10px;
+    border-top: 2px solid var(--c-frame);
   }
 }
