@@ -3376,20 +3376,8 @@ button.ann.link.acked {
     flex-direction: column;
   }
   .pane-3d {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--inset-w);
-    grid-template-rows: auto minmax(0, 1fr) auto;
     border-top: 0;
     border-left: 2px solid var(--c-frame);
-  }
-  /* The inset stays in its column even on the smallest phones (the very narrow rule moves it under). */
-  .view .pane-3d > .map-inset {
-    grid-area: 1 / 2 / 4 / 3;
-    border-top: 0;
-    border-left: 2px solid var(--c-frame);
-  }
-  .view .pane-3d > .legend {
-    grid-area: 3 / 1;
   }
   .legend-colors {
     grid-column: 1 / -1;
@@ -3398,5 +3386,67 @@ button.ann.link.acked {
     padding: 4px 8px;
     gap: 2px 10px;
     border-top: 2px solid var(--c-frame);
+  }
+}
+/*
+ * Phone layout, both orientations: the time controls (play/pause and warp, TrajectoryView
+ * `WarpColumn`) take a column on the left of the 3D pane, in place of the Earth/Moon-vicinity
+ * inset, which is not mounted on a phone; the 3D view (toolbar, scene and help) goes on the right.
+ * The positions are set here and not left to the narrow-view rules, so the layout holds whatever
+ * the width of the pane.
+ */
+@media (orientation: portrait) and (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+  .view .pane-3d {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .view .pane-3d > .toolbar {
+    grid-area: 1 / 2;
+    position: static;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--c-line);
+  }
+  .view .pane-3d > .view-canvas-host {
+    grid-area: 2 / 2;
+    position: relative;
+    inset: auto;
+    min-height: 0;
+  }
+  .view .pane-3d > .legend {
+    grid-area: 3 / 2;
+    position: static;
+    max-width: none;
+    padding: 2px 8px 4px;
+    text-align: left;
+    background: var(--c-screen);
+  }
+  .warp-col {
+    grid-area: 1 / 1 / 4 / 2;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 0;
+    padding: 8px 6px;
+    border-right: 2px solid var(--c-frame);
+    background: var(--c-screen);
+    overflow-y: auto;
+    text-transform: uppercase;
+  }
+  .warp-col .tb-title {
+    margin: 0 0 2px;
+    text-align: center;
+  }
+  .warp-col .tb-btn {
+    text-transform: uppercase;
+  }
+  /* PLAY: the main key of the column, like the panel's; the warp values in mono, like there. */
+  .warp-play {
+    padding: 6px 5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+  }
+  .warp-btn {
+    font-family: var(--font-mono);
   }
 }

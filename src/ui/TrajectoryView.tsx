@@ -1,9 +1,29 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { ViewDim, createTrajectoryView, effectiveCameraMode, insetTarget } from '../render/scene';
-import { tick } from '../sim/commands';
+import { setWarp, tick, togglePlay } from '../sim/commands';
+import { WARP_LEVELS } from '../sim/constants';
+import { SimState } from '../sim/state';
 import { useT } from './i18n';
 import { MapHud } from './panel/MapHud';
-import { CAMERA_MODES, getViewSettings, setCamera, setViewState, simStore, useSim, useViewState } from './store';
+import { CAMERA_MODES, act, getViewSettings, setCamera, setViewState, simStore, useSim, useViewState } from './store';
+
+/**
+ * The phone layout of styles.css: portrait phones up to 640 px wide and landscape phones up to
+ * 500 px high. Keep it in step with the `@media` queries of the "Phone layout" section there.
+ */
+const PHONE_QUERY = '(orientation: portrait) and (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px)';
+
+/** Whether the phone layout is on, updated when it changes (rotating the phone, resizing the window). */
+function usePhoneLayout(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = matchMedia(PHONE_QUERY);
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    },
+    () => matchMedia(PHONE_QUERY).matches,
+  );
+}
 
 interface GroupProps<T extends string> {
   title: string;
@@ -44,14 +64,43 @@ function Canvas({ dim, className }: { dim: ViewDim; className?: string }): JSX.E
 }
 
 /**
+ * Phone layout only: play/pause and the time warp in a column to the left of the 3D view, in place
+ * of the Earth/Moon-vicinity inset (the panel, with the full time controls, opens over the views).
+ * The same commands as the panel's time controls.
+ */
+function WarpColumn({ s }: { s: SimState }): JSX.Element {
+  const t = useT();
+  return (
+    <div className="warp-col">
+      <span className="tb-title">{t('tc.title')}</span>
+      <button
+        className={s.clock.running ? 'tb-btn warp-play on' : 'tb-btn warp-play'}
+        onClick={() => act(togglePlay)}
+        disabled={!!s.outcome}
+        title={s.clock.running ? t('tc.pauseTitle') : t('tc.playTitle')}
+      >
+        {s.clock.running ? t('tc.pause') : t('tc.play')}
+      </button>
+      {WARP_LEVELS.map((w) => (
+        <button key={w} className={s.clock.warp === w ? 'tb-btn warp-btn on' : 'tb-btn warp-btn'} onClick={() => act((x) => setWarp(x, w))}>
+          ×{w}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Right-hand area, split in two: on top the 2D map, fixed like an infographic
  * (rotating or inertial frame, scale covering the whole mission and flight data), and below the
- * 3D view, which follows the spacecraft up close and at real scale, with the Earth-vicinity inset.
+ * 3D view, which follows the spacecraft up close and at real scale, with the Earth-vicinity inset
+ * (on a phone, the time controls take the inset's place).
  */
 export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { onCredits: () => void; onTutorial: () => void; onGuides: () => void; onPanel: () => void }): JSX.Element {
   const t = useT();
   const view = useViewState();
   const s = useSim();
+  const phone = usePhoneLayout();
   return (
     <>
       <section className="pane pane-2d" data-tour="view-2d">
@@ -94,11 +143,16 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
       </section>
       <section className="pane pane-3d" data-tour="view-3d">
         <Canvas dim="3d" />
-        {/* The Earth-vicinity inset goes over the 3D view so it does not cover the map's Moon. */}
-        <div className="map-inset" data-tour="inset">
-          <Canvas dim="inset" className="view-canvas-host" />
-          <span className="inset-title">{t(insetTarget(s) === 'moon' ? 'map.insetMoon' : 'map.inset')}</span>
-        </div>
+        {/* The Earth-vicinity inset goes over the 3D view so it does not cover the map's Moon. On a
+            phone it is not mounted (one renderer less) and the time controls take its place. */}
+        {phone ? (
+          <WarpColumn s={s} />
+        ) : (
+          <div className="map-inset" data-tour="inset">
+            <Canvas dim="inset" className="view-canvas-host" />
+            <span className="inset-title">{t(insetTarget(s) === 'moon' ? 'map.insetMoon' : 'map.inset')}</span>
+          </div>
+        )}
         <div className="toolbar">
           <span className="pane-title">{t('vw.3d')}</span>
           <Group title={t('vw.camera')} options={CAMERA_MODES.map((id) => ({ id, label: t(`cam.${id}`) }))} value={view.camera['3d']} onChange={(mode) => setCamera('3d', mode)} press="cam" />
