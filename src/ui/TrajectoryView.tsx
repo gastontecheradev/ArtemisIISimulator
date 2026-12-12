@@ -1,32 +1,16 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef } from 'react';
 import { ViewDim, ViewSettings, createTrajectoryView, effectiveCameraMode, insetTarget } from '../render/scene';
 import { setWarp, tick, togglePlay } from '../sim/commands';
 import { WARP_LEVELS } from '../sim/constants';
 import { SimState } from '../sim/state';
 import { useT } from './i18n';
 import { MapHud } from './panel/MapHud';
+import { usePhoneLayout } from './phone';
 import { CAMERA_MODES, act, getViewSettings, setCamera, setViewState, simStore, useSim, useViewState } from './store';
 
-/**
- * The phone layout of styles.css: portrait phones up to 640 px wide and landscape phones up to
- * 500 px high. Keep it in step with the `@media` queries of the "Phone layout" section there.
- */
-const PHONE_QUERY = '(orientation: portrait) and (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px)';
-
-/** Whether the phone layout is on, updated when it changes (rotating the phone, resizing the window). */
-function usePhoneLayout(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const media = matchMedia(PHONE_QUERY);
-      media.addEventListener('change', onChange);
-      return () => media.removeEventListener('change', onChange);
-    },
-    () => matchMedia(PHONE_QUERY).matches,
-  );
-}
-
 interface GroupProps<T extends string> {
-  title: string;
+  /** The group's label; left out on a phone, where the toolbars are short of room. */
+  title?: string;
   options: readonly { id: T; label: string }[];
   value: T;
   onChange: (id: T) => void;
@@ -37,7 +21,7 @@ interface GroupProps<T extends string> {
 function Group<T extends string>({ title, options, value, onChange, press }: GroupProps<T>): JSX.Element {
   return (
     <div className="tb-group">
-      <span className="tb-title">{title}</span>
+      {title && <span className="tb-title">{title}</span>}
       {options.map((o) => (
         <button key={o.id} className={o.id === value ? 'tb-btn on' : 'tb-btn'} data-press={press ? `${press}-${o.id}` : undefined} onClick={() => onChange(o.id)}>
           {o.label}
@@ -119,20 +103,16 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
         <MapHud s={s} />
         <div className="toolbar">
           {/* Only with the phone layout (styles.css): the views fill the screen and this opens the panel.
-              A key of its own, apart from the rest: the cyan of the displays' page band, two displays drawn. */}
-          <button className="panel-key" onClick={onPanel} title={t('vw.panelTitle')}>
-            <svg className="panel-key-icon" viewBox="0 0 26 14" aria-hidden="true">
-              <rect x="0.75" y="0.75" width="11" height="12.5" rx="1.5" />
-              <rect x="14.25" y="0.75" width="11" height="12.5" rx="1.5" />
-              <path d="M3.5 4.5h5.5M3.5 7h5.5M3.5 9.5h3.5M17 4.5h5.5M17 7h5.5M17 9.5h3.5" />
-            </svg>
-            <span>{t('vw.panel')}</span>
+              A key of its own, apart from the rest, in the cyan of the displays' page band. */}
+          <button className="panel-key" onClick={onPanel}>
+            {t('vw.panelTitle')}
           </button>
-          {/* The rest of the toolbar: `display: contents` except on a phone, where it is the column next to the key. */}
+          {/* The rest of the toolbar: `display: contents` except on a phone, where it is the column next to the key.
+              On a phone, without the FRAME label and without Guides, Tutorial and Credits (session 56). */}
           <div className="tb-rest">
             <span className="pane-title">{t('vw.map')}</span>
             <Group
-              title={t('vw.frame')}
+              title={phone ? undefined : t('vw.frame')}
               options={[
                 { id: 'rotating', label: t('vw.rotating') },
                 { id: 'inertial', label: t('vw.inertial') },
@@ -140,17 +120,19 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
               value={view.mapFrame}
               onChange={(mapFrame) => setViewState({ mapFrame })}
             />
-            <div className="tb-group">
-              <button className="tb-btn" onClick={onGuides}>
-                {t('vw.guides')}
-              </button>
-              <button className="tb-btn" onClick={onTutorial}>
-                {t('vw.tutorial')}
-              </button>
-              <button className="tb-btn" onClick={onCredits}>
-                {t('vw.credits')}
-              </button>
-            </div>
+            {!phone && (
+              <div className="tb-group">
+                <button className="tb-btn" onClick={onGuides}>
+                  {t('vw.guides')}
+                </button>
+                <button className="tb-btn" onClick={onTutorial}>
+                  {t('vw.tutorial')}
+                </button>
+                <button className="tb-btn" onClick={onCredits}>
+                  {t('vw.credits')}
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="legend">
@@ -173,7 +155,7 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
         )}
         <div className="toolbar">
           <span className="pane-title">{t('vw.3d')}</span>
-          <Group title={t('vw.camera')} options={CAMERA_MODES.map((id) => ({ id, label: t(`cam.${id}`) }))} value={view.camera['3d']} onChange={(mode) => setCamera('3d', mode)} press="cam" />
+          <Group title={phone ? undefined : t('vw.camera')} options={CAMERA_MODES.map((id) => ({ id, label: t(`cam.${id}`) }))} value={view.camera['3d']} onChange={(mode) => setCamera('3d', mode)} press="cam" />
         </div>
         <div className="legend">
           <span className="hint">{t(effectiveCameraMode(view.camera['3d'], s.t) === 'pad' ? 'vw.hintPad' : 'vw.hint3d')}</span>

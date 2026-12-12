@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SimState } from '../../sim/state';
 import { useLocale, useT } from '../i18n';
+import { usePhoneLayout } from '../phone';
 import { setTour, useViewState } from '../store';
 import { TourView, tourSteps } from './steps';
 
@@ -15,8 +16,8 @@ const MARGIN = 10;
 /** Room the hand needs below the button (px); if there is none, it points from above. */
 const HAND_ROOM = 64;
 
-const boxOf = (selector: string | null): Box | null => {
-  const el = selector ? document.querySelector(selector) : null;
+/** The element's box, or null if it is not on screen (on a phone the closed panel is hidden). */
+const boxOf = (el: Element | null): Box | null => {
   if (!el) return null;
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
@@ -55,8 +56,12 @@ export function Tour({ s, index }: { s: SimState; index: number }): JSX.Element 
   const t = useT();
   const TOUR_STEPS = tourSteps(useLocale());
   const camera3d = useViewState().camera['3d'];
+  const phone = usePhoneLayout();
   const step = TOUR_STEPS[index];
   const cardRef = useRef<HTMLDivElement>(null);
+  // Phone layout: the step and the hand's button the panel was last scrolled to. Once each, so
+  // the panel can then be scrolled by hand.
+  const scrolled = useRef<{ index: number; press: string | null } | null>(null);
   const [target, setTarget] = useState<Box | null>(null);
   const [press, setPress] = useState<Box | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -75,22 +80,43 @@ export function Tour({ s, index }: { s: SimState; index: number }): JSX.Element 
   // Places the highlight over the target element and the hand over the button to
   // press (checked often: the panel resizes and scrolls).
   useEffect(() => {
+    // On a phone the panel opens over the views and scrolls (App.tsx opens it a moment after the
+    // step starts): the step's section goes to the top of the panel once it is on screen, and then
+    // the button the hand taps comes into sight if it is out of it.
+    const scrollPanel = (section: Element | null, button: Element | null, id: string | null): void => {
+      if (section && boxOf(section) && section.closest('.panel') && scrolled.current?.index !== index) {
+        section.scrollIntoView({ block: 'start' });
+        scrolled.current = { index, press: null };
+      }
+      const done = scrolled.current;
+      const panel = button?.closest('.panel');
+      const box = boxOf(button);
+      if (!button || !panel || !box || !id || done?.index !== index || done.press === id) return;
+      const view = panel.getBoundingClientRect();
+      if (box.top < view.top || box.top + box.height > view.bottom) button.scrollIntoView({ block: 'nearest' });
+      scrolled.current = { index, press: id };
+    };
     const measure = (): void => {
-      const next = boxOf(step?.target ? `[data-tour="${step.target}"]` : null);
-      setTarget((prev) => (sameBox(prev, next) ? prev : next));
+      const section = step?.target ? document.querySelector(`[data-tour="${step.target}"]`) : null;
       // Re-evaluated on every measure: some steps depend on what the displays show (opening Procs).
       const id = pressId && step?.press ? step.press(s, { camera3d }) : null;
-      const hand = boxOf(id ? `[data-press="${id}"]` : null);
+      const button = id ? document.querySelector(`[data-press="${id}"]`) : null;
+      if (phone) scrollPanel(section, button, id);
+      const next = boxOf(section);
+      setTarget((prev) => (sameBox(prev, next) ? prev : next));
+      const hand = boxOf(button);
       setPress((prev) => (sameBox(prev, hand) ? prev : hand));
     };
     measure();
+    const frame = requestAnimationFrame(measure);
     const id = setInterval(measure, 250);
     window.addEventListener('resize', measure);
     return () => {
+      cancelAnimationFrame(frame);
       clearInterval(id);
       window.removeEventListener('resize', measure);
     };
-  }, [step, pressId, camera3d]);
+  }, [step, pressId, camera3d, phone, index]);
 
   // Places the callout next to the element, wherever there is room, without leaving the window.
   useLayoutEffect(() => {
@@ -121,13 +147,25 @@ export function Tour({ s, index }: { s: SimState; index: number }): JSX.Element 
     } else if (target.top > h + 2 * MARGIN) {
       left = cx - w / 2;
       top = target.top - h - MARGIN;
+    } else if (phone) {
+      // On a phone it docks at an edge of the screen, on the side away from the button the hand
+      // taps or, without one, from the section's top (which the panel was scrolled to): across in
+      // landscape, above or below in portrait.
+      const focus = press ?? { left: target.left, top: target.top, width: target.width, height: 0 };
+      if (vw > vh) {
+        left = focus.left + focus.width / 2 > vw / 2 ? MARGIN : vw - w - MARGIN;
+        top = (vh - h) / 2;
+      } else {
+        left = (vw - w) / 2;
+        top = focus.top + focus.height / 2 > vh / 2 ? MARGIN : vh - h - MARGIN;
+      }
     } else {
       // It does not fit on any side: it goes on top, at the bottom right of the element.
       left = target.left + target.width - w - MARGIN;
       top = target.top + target.height - h - MARGIN;
     }
     setPos({ left: clamp(left, vw - w), top: clamp(top, vh - h) });
-  }, [target, index]);
+  }, [target, press, phone, index]);
 
   if (!step) return null;
   const last = index === TOUR_STEPS.length - 1;
