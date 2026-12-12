@@ -48,7 +48,7 @@ function Canvas({ dim, className }: { dim: ViewDim; className?: string }): JSX.E
  * (rotating or inertial frame, scale covering the whole mission and flight data), and below the
  * 3D view, which follows the spacecraft up close and at real scale, with the Earth-vicinity inset.
  */
-export function TrajectoryView({ onCredits, onTutorial, onGuides }: { onCredits: () => void; onTutorial: () => void; onGuides: () => void }): JSX.Element {
+export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { onCredits: () => void; onTutorial: () => void; onGuides: () => void; onPanel: () => void }): JSX.Element {
   const t = useT();
   const view = useViewState();
   const s = useSim();
@@ -58,6 +58,12 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides }: { onCredits:
         <Canvas dim="2d" />
         <MapHud s={s} />
         <div className="toolbar">
+          {/* Only with the phone layout (styles.css): the views fill the screen and this opens the panel. */}
+          <div className="tb-group panel-toggle">
+            <button className="tb-btn on" onClick={onPanel}>
+              {t('vw.panel')}
+            </button>
+          </div>
           <span className="pane-title">{t('vw.map')}</span>
           <Group
             title={t('vw.frame')}

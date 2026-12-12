@@ -15,15 +15,21 @@ import { StatusBar } from './panel/StatusBar';
 import { SwitchPanel } from './panel/SwitchPanel';
 import { TimeControls } from './panel/TimeControls';
 import { RotAxis } from '../sim/state';
-import { useT } from './i18n';
+import { useLocale, useT } from './i18n';
 import { CAMERA_MODES, act, setCamera, setGuide, setTour, useGuide, useIntro, usePanelUi, useSim, useTour } from './store';
 import { Tour } from './tutorial/Tour';
+import { tourSteps } from './tutorial/steps';
 
 /** Initial pages of the left Display Unit (a constant: DisplayUnit compares it between renders). */
 const LEFT_PAGES: [PageId, PageId] = ['TRAJ', 'TL'];
 
 /** Minimum panel width to show a third Display Unit (the real cockpit has three). */
 const THREE_DU_MIN_WIDTH = 1280;
+/**
+ * Below this panel width the Display Units lose their bezel and the keys go on the screen: the
+ * same limit as the compact panel in styles.css (`@container panel (max-width: 949px)`).
+ */
+const BEZEL_MIN_WIDTH = 950;
 
 /** Keyboard shortcuts. All of them go through the same commands as the panel controls. */
 function useKeyboard(enabled: boolean): void {
@@ -89,30 +95,52 @@ export function App(): JSX.Element {
   const tour = useTour();
   const guide = useGuide();
   const lampTest = usePanelUi().lampTest;
+  const locale = useLocale();
   const columnRef = useRef<HTMLElement>(null);
   const [units, setUnits] = useState<2 | 3>(2);
+  const [bare, setBare] = useState(false);
+  // On a phone the views take the whole screen and the panel opens over them (styles.css, phone layout).
+  const [panelOpen, setPanelOpen] = useState(false);
   const [credits, setCredits] = useState(false);
   useKeyboard(intro === null && !credits && !guide);
 
   useEffect(() => {
     const el = columnRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setUnits(el.clientWidth >= THREE_DU_MIN_WIDTH ? 3 : 2));
+    const observer = new ResizeObserver(() => {
+      setUnits(el.clientWidth >= THREE_DU_MIN_WIDTH ? 3 : 2);
+      setBare(el.clientWidth < BEZEL_MIN_WIDTH);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
+  // With the phone layout the tutorial opens the panel when its step points inside it and closes
+  // it when the step points at the views (elsewhere the panel is always on screen: no effect).
+  useEffect(() => {
+    if (tour === null) return;
+    const target = tourSteps(locale)[tour]?.target;
+    const el = target ? document.querySelector(`[data-tour="${target}"]`) : null;
+    if (el) setPanelOpen(el.closest('.panel-col') !== null);
+  }, [tour, locale]);
+
   return (
-    <div className="app">
+    <div className={panelOpen ? 'app panel-open' : 'app'}>
       <aside className="panel-col" ref={columnRef}>
+        <div className="drawer-bar">
+          <span>{t('vw.panelTitle')}</span>
+          <button className="tb-btn" onClick={() => setPanelOpen(false)}>
+            {t('vw.closePanel')}
+          </button>
+        </div>
         <div className={lampTest ? 'panel lamp-test' : 'panel'}>
           <StatusBar s={s} />
           <div className="du-row">
             {/* Gastón's layout: Traj/TL on the left and PFD/Prop on the right; Sum/Fault on the third.
                 On the pad the left one shows Flt.Count on top until liftoff. */}
-            <DisplayUnit s={s} index={0} initial={LEFT_PAGES} countdown />
-            <DisplayUnit s={s} index={1} initial={['PFD', 'PROP']} />
-            {units >= 3 && <DisplayUnit s={s} index={2} initial={['SUM', 'FAULT']} />}
+            <DisplayUnit s={s} index={0} initial={LEFT_PAGES} countdown bare={bare} />
+            <DisplayUnit s={s} index={1} initial={['PFD', 'PROP']} bare={bare} />
+            {units >= 3 && <DisplayUnit s={s} index={2} initial={['SUM', 'FAULT']} bare={bare} />}
           </div>
           <SwitchPanel s={s} />
           <div className="bottom-row">
@@ -124,7 +152,7 @@ export function App(): JSX.Element {
         </div>
       </aside>
       <main className="view">
-        <TrajectoryView onCredits={() => setCredits(true)} onTutorial={() => setTour(0)} onGuides={() => setGuide('objective')} />
+        <TrajectoryView onCredits={() => setCredits(true)} onTutorial={() => setTour(0)} onGuides={() => setGuide('objective')} onPanel={() => setPanelOpen(true)} />
         {s.outcome && intro === null && <EndScreen s={s} onCredits={() => setCredits(true)} />}
       </main>
       {intro === 'lang' && <LanguageScreen />}
