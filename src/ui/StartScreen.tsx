@@ -30,7 +30,10 @@ export function StartScreen({ onCredits }: { onCredits: () => void }): JSX.Eleme
         </dl>
         <h3>{t('start.how')}</h3>
         <p>{t('start.step1', { t0, minutes })}</p>
-        <p className="dim">{t('start.keys')}</p>
+        {/* Keyboard shortcuts: hidden on purpose (kept to bring back). */}
+        <p className="dim" hidden>
+          {t('start.keys')}
+        </p>
         <label className="intro-check">
           <input type="checkbox" checked={autoCrew} onChange={(e) => setAutoCrew(e.target.checked)} />
           {t('start.demo')}

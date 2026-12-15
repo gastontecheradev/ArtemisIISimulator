@@ -2000,7 +2000,8 @@ button.du-action:hover:not(.lit) {
   align-items: flex-start;
   gap: 10px;
   margin: 4px 0 16px;
-  color: var(--c-label);
+  color: var(--c-text);
+  font-weight: 600;
   cursor: pointer;
 }
 .intro-check input {
