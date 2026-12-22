@@ -59,10 +59,11 @@ The 2D map can be shown in the Earth‑Moon rotating frame (default: Earth and M
 - The fall of the parts that separate, including the ICPS disposal burn and the four CubeSats.
 - The published booster thrust curve and the RS‑25 power schedule.
 - The active communications network and the loss of signal behind the Moon.
+- The guided atmospheric entry of the capsule: NASA's aerodynamics with lift and bank angle, a simplified version of its entry guidance toward the landing target, the radio blackout and the g load, down to the altitude where the drogue parachutes open.
 
 **It does not simulate:**
 
-- Atmospheric entry: the physics ends at entry interface, at 122 km.
+- The parachutes and the splashdown: the physics ends at the drogue parachute altitude, 23,400 ft.
 - The third dimension: everything happens in the plane of the lunar orbit, and the spacecraft only pitches.
 - The spacecraft's inertia when rotating.
 - The electrical system (the power guide explains it, but there are no simulated values).

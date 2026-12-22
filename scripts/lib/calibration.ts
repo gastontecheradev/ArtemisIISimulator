@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { advance } from '../../src/sim/advance';
 import {
   E7_BURN_DURATION,
+  EI_TO_SPLASHDOWN_RANGE,
   HEO_ORBIT,
   INSERTION_ALTITUDE,
   INSERTION_SPEED_REL,
@@ -17,6 +18,8 @@ import {
   TLI_HALF_BURN,
 } from '../../src/sim/constants';
 import { formatMet } from '../../src/sim/format';
+import { sub } from '../../src/sim/math/vec3';
+import { groundAngle, wrapAngle } from '../../src/sim/mission/entryGuidance';
 import { ASCENT_SEQUENCE, AscentParams } from '../../src/sim/mission/ascent';
 import { BurnParams, MissionParams } from '../../src/sim/mission/params';
 import { OrbitElements, earthElements } from '../../src/sim/orbit';
@@ -37,9 +40,13 @@ export function flyFrom(state: SimState, until = Infinity): SimState {
   return s;
 }
 
-/** Flies the mission from the pad, without UI and with the automatic crew. */
-export const fly = (params: MissionParams, until = Infinity): SimState =>
-  flyFrom(createInitialState(params, { headless: true, autoCrew: true }), until);
+/**
+ * Flies the mission from the pad, without UI and with the automatic crew. With `stopAtEi` the
+ * clock stops at the entry interface: the tuning does not need the guided entry (it measures the
+ * trajectory before the CM raise burn) and flying it costs a predictor run every 2 s.
+ */
+export const fly = (params: MissionParams, until = Infinity, opts: { stopAtEi?: boolean } = {}): SimState =>
+  flyFrom(createInitialState(params, { headless: true, autoCrew: true, stopAtEi: opts.stopAtEi }), until);
 
 type BurnId = keyof MissionParams['burns'];
 
@@ -291,6 +298,43 @@ function highOrbit(base: MissionParams, apogee: number, log: (msg: string) => vo
   p = withBurn(p, 'E9', { met: tliMet });
   log(`TLI TIG = ${tliMet.toFixed(1)} s (perigeo en ${tPeri.toFixed(1)} s)`);
   return { p, tliMet };
+}
+
+/**
+ * Entry part of the nominal: the landing target (the nominal EI sub-point plus 3,148 km along the
+ * track, [SPL], as a ground angle fixed to the Earth) and a full flight to the drogue altitude,
+ * whose results go to the `nominal` block. The free-return loop does not fly the entry.
+ */
+export function withNominalEntry(base: MissionParams): { params: MissionParams; state: SimState } {
+  const atEi = fly(base, Infinity, { stopAtEi: true });
+  if (!atEi.record.ei || !atEi.entry || atEi.entry.eiT === null) throw new Error('La misión nominal no llega a la interfaz de entrada.');
+  const earth = ephemerisOf(atEi).earth(atEi.t);
+  const target = wrapAngle(groundAngle(sub(atEi.ship.r, earth.r), atEi.t) + EI_TO_SPLASHDOWN_RANGE / R_EARTH);
+  const withTarget: MissionParams = { ...base, nominal: { ...base.nominal, landingTarget: { angleDeg: (target * 180) / Math.PI } } };
+  const s = fly(withTarget);
+  const e = s.entry;
+  if (!s.record.perilune || !s.record.ei || !s.record.insertion || !e) throw new Error('La misión nominal no llega a la interfaz de entrada.');
+  if (s.outcome?.kind !== 'success' || !s.record.drogue) throw new Error(`La entrada nominal no llega a los de frenado: ${s.outcome?.kind}`);
+  const params: MissionParams = {
+    ...withTarget,
+    nominal: {
+      insertionSpeed: s.record.insertion.speed,
+      insertionFpaDeg: s.record.insertion.fpaDeg,
+      flybyAltitude: s.record.perilune.altitude,
+      flybyMet: s.record.perilune.t,
+      eiMet: s.record.ei.t,
+      eiFpaDeg: s.record.ei.fpaDeg,
+      eiSpeed: s.record.ei.speed,
+      landingTarget: withTarget.nominal.landingTarget,
+      cmRaiseDuration: s.record.cmRaise?.duration ?? 0,
+      drogueMet: s.record.drogue.t,
+      drogueTargetMiss: s.record.drogue.targetMiss,
+      peakG: e.gMax,
+      ...(e.blackoutStart !== null ? { blackoutStart: e.blackoutStart } : {}),
+      ...(e.blackoutEnd !== null ? { blackoutEnd: e.blackoutEnd } : {}),
+    },
+  };
+  return { params, state: s };
 }
 
 export function saveParams(p: MissionParams): void {

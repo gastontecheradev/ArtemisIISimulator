@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { fly, flyFrom, withBurn } from '../scripts/lib/calibration';
-import { advance, attitudeAxes, bodyRates, cruiseSense, executeManeuver, lvlhOf, powerInputOf, produce, setManeuver } from '../src/sim/advance';
+import { advance, attitudeAxes, bodyRates, cruiseSense, entryAxes, executeManeuver, lvlhOf, powerInputOf, produce, setManeuver } from '../src/sim/advance';
 import { capcomFeed } from '../src/sim/capcom';
 import { eulerOf } from '../src/sim/attitude';
 import { nextLinkChanges } from '../src/sim/comms';
-import { airVelocity } from '../src/sim/atmosphere';
+import { airVelocity, machNumber } from '../src/sim/atmosphere';
 import { dvMagnitude } from '../src/sim/burns';
 import * as cmd from '../src/sim/commands';
 import {
@@ -136,6 +136,14 @@ describe('ascenso simulado (E1–E3)', () => {
     // (the acceleration limit already had the engines near 70 %, so the drop is small)
     expect(fe.thrustAccel).toBeLessThan(f.thrustAccel);
     expect(fe.thrust / f.thrust).toBeLessThan(0.95);
+  });
+
+  it('Mach 1 cae cerca del instante publicado, con la velocidad del sonido de la atmósfera estándar', () => {
+    // Published in the [SLS] event table: 00:00:55 (control, not a tuning target). The first two
+    // minutes run faster than the table (known model difference), so Mach 1 comes a few seconds early.
+    let s = flyFrom(launch(), 30);
+    while (machNumber(altitudeOf(s), speedRel(s)) < 1) s = flyFrom(s, s.t + 0.5);
+    expect(Math.abs(s.t - 55)).toBeLessThan(10);
   });
 
   it('cuenta regresiva: arranca en T‑10 min sin consumir; los RS‑25 en T‑6,36 s sujetos sobre la cubierta del ML; los boosters en T‑0', () => {
@@ -345,7 +353,7 @@ describe('H6 · fase en órbita terrestre', () => {
 describe('H7 · retorno libre', () => {
   const s = fly(P);
 
-  it('la misión completa corre sola desde la plataforma hasta la interfaz de entrada', () => {
+  it('la misión completa corre sola desde la plataforma hasta la altura de los paracaídas de frenado', () => {
     expect(s.outcome?.kind).toBe('success');
     expect(s.record.perilune!.altitude).toBeCloseTo(FLYBY_ALTITUDE_TARGET, 0);
     expect(s.record.ei!.fpaDeg).toBeGreaterThan(ENTRY_CORRIDOR.min);
@@ -353,7 +361,7 @@ describe('H7 · retorno libre', () => {
     expect(s.record.ei!.fpaDeg).toBeCloseTo(ENTRY_CORRIDOR.target, 2);
     expect(s.t / DAY).toBeGreaterThan(8);
     expect(s.t / DAY).toBeLessThan(11);
-    for (const id of ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'E14']) {
+    for (const id of ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'E14', 'E15']) {
       expect(s.markers.some((m) => m.eventId === id)).toBe(true);
     }
   });
@@ -367,6 +375,9 @@ describe('H7 · retorno libre', () => {
     expect(s.record.perilune!.t).toBeCloseTo(P.nominal.flybyMet, 0);
     expect(s.record.ei!.t).toBeCloseTo(P.nominal.eiMet, 0);
     expect(s.record.insertion!.speed).toBeCloseTo(P.nominal.insertionSpeed, 6);
+    expect(s.record.drogue!.t).toBeCloseTo(P.nominal.drogueMet!, 0);
+    expect(s.record.cmRaise!.duration).toBeCloseTo(P.nominal.cmRaiseDuration!, 3);
+    expect(s.entry!.gMax).toBeCloseTo(P.nominal.peakG!, 3);
   });
 
   it('H9 · LOS durante el sobrevuelo y AOS al salir', () => {
@@ -382,7 +393,8 @@ describe('H7 · retorno libre', () => {
   it('H9 · el Δv entregado y el propelente gastado son coherentes con los encendidos', () => {
     const b = P.burns;
     const orion = b.E7.dv.prograde + b.E8.dv.prograde + b.E9.dv.prograde;
-    expect(s.propulsion.orionDvUsed).toBeCloseTo(orion, 6);
+    // Plus the CM raise burn before the entry (the capsule's RCS).
+    expect(s.propulsion.orionDvUsed).toBeCloseTo(orion + s.record.cmRaise!.dv, 6);
     expect(s.propulsion.mainBurns).toBe(2);
     expect(s.propulsion.auxBurns).toBe(1);
     // Before separating the service module, the propellant spent is the one from the rocket equation.
@@ -399,11 +411,15 @@ describe('H7 · retorno libre', () => {
     expect(Math.abs(s.record.ei!.t - s.record.cmSepAt! - CM_SEP_LEAD_TIME)).toBeLessThan(25);
   });
 
-  it('después de la separación CM/SM la cápsula va con el escudo térmico por delante', () => {
+  it('después de la separación CM/SM la cápsula va con el escudo térmico por delante, en el ángulo de equilibrio', () => {
     const cm = fly(P, P.nominal.eiMet - 600);
     expect(cm.vehicle.cmSeparated).toBe(true);
-    const retro = normalize(sub(ephemerisOf(cm).earth(cm.t).v, cm.ship.v));
-    expect(angleBetween(cm.attitude.dir, retro)).toBeLessThan(0.01);
+    const earth = ephemerisOf(cm).earth(cm.t);
+    const retroAir = normalize(sub(airVelocity(cm.ship.r, earth), cm.ship.v));
+    expect(angleBetween(cm.attitude.dir, entryAxes(cm).x)).toBeLessThan(0.01);
+    // The axis leans 180° − α (~16.5° at EI speed) from the flow, toward the lift.
+    expect(angleBetween(cm.attitude.dir, retroAir) * (180 / Math.PI)).toBeGreaterThan(15);
+    expect(angleBetween(cm.attitude.dir, retroAir) * (180 / Math.PI)).toBeLessThan(18);
   });
 
   it('crucero: prograde en el tránsito, retrógrado con la cápsula sola y nada durante un encendido o su orientación previa', () => {
@@ -422,6 +438,8 @@ describe('H7 · retorno libre', () => {
     expect(f.outcome?.kind).toBe('success');
     expect(f.record.perilune!.altitude).toBeCloseTo(s.record.perilune!.altitude, 0);
     expect(f.record.ei!.fpaDeg).toBeCloseTo(s.record.ei!.fpaDeg, 1);
+    expect(f.record.drogue!.aimMiss).toBeLessThan(10);
+    expect(f.record.drogue!.t).toBeCloseTo(s.record.drogue!.t, -1);
   });
 });
 
@@ -441,7 +459,10 @@ describe('H8 · la misión se vuela desde el panel', () => {
     const p = s.prediction!;
     expect(p.end).toBe('ei');
     expect(p.perilune!.altitude).toBeCloseTo(FLYBY_ALTITUDE_TARGET, -1);
-    expect(p.ei!.fpaDeg).toBeCloseTo(ENTRY_CORRIDOR.target, 1);
+    // The prediction has no future burns: without the CM raise burn (EI − 16 min) the entry is a
+    // little steeper than the target, inside the corridor.
+    expect(p.ei!.fpaDeg).toBeLessThan(ENTRY_CORRIDOR.target);
+    expect(p.ei!.fpaDeg).toBeGreaterThan(ENTRY_CORRIDOR.target - 0.5);
     expect(s.alarms).toEqual([]);
     // The predicted loss of signal brackets the flyby (Sys.Sum shows these times).
     const link = nextLinkChanges(p.points, ephemerisOf(s));

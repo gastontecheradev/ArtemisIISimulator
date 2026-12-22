@@ -1,6 +1,8 @@
+import { airVelocity } from './atmosphere';
 import { Ephemeris } from './bodies';
 import { losClearance } from './comms';
-import { EI_ALTITUDE, MOON_SOI, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
+import { BLACKOUT_HEAT_FLUX, DROGUE_DEPLOY_ALTITUDE, EI_ALTITUDE, MOON_SOI, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
+import { cmHeatFlux } from './entry';
 import { ShipState, StepperOptions, dp45Step, initialStep, integrate } from './integrator';
 import { dot, length, sub } from './math/vec3';
 
@@ -11,6 +13,13 @@ export type SimEventType =
   | 'soi-enter'
   | 'soi-exit'
   | 'ei'
+  /** Climbs back above entry interface (a skip-out, once the entry has started). */
+  | 'ei-exit'
+  /** Descends through the drogue deploy altitude. */
+  | 'drogue'
+  /** The capsule's stagnation heat flux rises above / falls below the radio blackout threshold. */
+  | 'blackout'
+  | 'blackout-end'
   | 'moon-impact'
   | 'surface'
   | 'los'
@@ -28,6 +37,8 @@ export interface SimEvent {
 
 const TERMINAL: ReadonlySet<SimEventType> = new Set<SimEventType>(['ei', 'moon-impact', 'surface']);
 export const isTerminal = (type: SimEventType): boolean => TERMINAL.has(type);
+/** Terminal events of the capsule once it is alone (after E13): the entry ends at a skip-out or at the drogues. */
+export const ENTRY_TERMINAL: ReadonlySet<SimEventType> = new Set<SimEventType>(['ei', 'ei-exit', 'drogue', 'moon-impact', 'surface']);
 
 type G = (s: ShipState, t: number, eph: Ephemeris) => number;
 
@@ -61,7 +72,17 @@ const MONITORS: readonly Monitor[] = [
     rising: 'perilune',
   },
   { g: (s, t, eph) => moonDist(s, t, eph) - MOON_SOI, rising: 'soi-exit', falling: 'soi-enter' },
-  { g: (s, t, eph) => earthDist(s, t, eph) - (R_EARTH + EI_ALTITUDE), falling: 'ei' },
+  { g: (s, t, eph) => earthDist(s, t, eph) - (R_EARTH + EI_ALTITUDE), falling: 'ei', rising: 'ei-exit' },
+  { g: (s, t, eph) => earthDist(s, t, eph) - (R_EARTH + DROGUE_DEPLOY_ALTITUDE), falling: 'drogue' },
+  {
+    // Plasma around the capsule: the stagnation heat flux against the blackout threshold.
+    g: (s, t, eph) => {
+      const earth = eph.earth(t);
+      return cmHeatFlux(earthDist(s, t, eph) - R_EARTH, length(sub(s.v, airVelocity(s.r, earth)))) - BLACKOUT_HEAT_FLUX;
+    },
+    rising: 'blackout',
+    falling: 'blackout-end',
+  },
   { g: (s, t, eph) => moonDist(s, t, eph) - R_MOON, falling: 'moon-impact' },
   // Impact with Earth's surface (only reached without having crossed EI going down: failed ascent, falling stages).
   { g: (s, t, eph) => earthDist(s, t, eph) - R_EARTH, falling: 'surface' },
@@ -124,6 +145,10 @@ export interface EventIntegrateOptions extends StepperOptions {
   onSample?: (t: number, state: ShipState) => void;
   /** Initial propellant per tank (only with `power`). */
   prop?: readonly number[];
+  /** Events that stop the integration (default: entry interface, lunar impact and surface impact). */
+  terminal?: ReadonlySet<SimEventType>;
+  /** Events not to detect at all (the entry interface once it has been crossed). */
+  ignore?: ReadonlySet<SimEventType>;
 }
 
 export interface EventIntegrateResult {
@@ -157,6 +182,8 @@ export function integrateWithEvents(
   let h = opts.hInit ?? initialStep(state, t0, eph);
   let steps = 0;
   const maxSteps = opts.maxSteps ?? Infinity;
+  const terminal = opts.terminal ?? TERMINAL;
+  const ignore = opts.ignore;
   const events: SimEvent[] = [];
   let gPrev = MONITORS.map((m) => m.g(s, t, eph));
   while (t < t1 && steps < maxSteps) {
@@ -170,14 +197,14 @@ export function integrateWithEvents(
       let type: SimEventType | undefined;
       if (g0 < 0 && g1 >= 0) type = MONITORS[i].rising;
       else if (g0 >= 0 && g1 < 0) type = MONITORS[i].falling;
-      if (!type) continue;
+      if (!type || ignore?.has(type)) continue;
       const hit = refine(MONITORS[i].g, s, t, g0, res.t, g1, eph, opts, prop);
       // Closest approach to the Moon only counts inside its sphere of influence.
       if (type === 'perilune' && moonDist(hit.state, hit.t, eph) > MOON_SOI) continue;
       found.push({ type, t: hit.t, state: hit.state, prop: hit.prop });
     }
     found.sort((p, q) => p.t - q.t);
-    const term = found.find((e) => isTerminal(e.type));
+    const term = found.find((e) => terminal.has(e.type));
     if (term) {
       for (const e of found) if (e.t <= term.t) events.push(e);
       opts.onSample?.(term.t, term.state);

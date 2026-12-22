@@ -1,16 +1,16 @@
 {
   "ascent": {
-    "kickDeg": 4.174092014430569,
-    "tanRate": 0.0010464220009765142,
-    "gLimit": 35.30387529719547
+    "kickDeg": 4.064090482007276,
+    "tanRate": 0.0010640847100438415,
+    "gLimit": 35.663623298403394
   },
-  "moonAngle0Deg": 189.0501208293041,
+  "moonAngle0Deg": 189.0024026349821,
   "burns": {
     "E4": {
       "met": 2992,
       "system": "ICPS",
       "dv": {
-        "prograde": 0.04344318695601489,
+        "prograde": 0.04344318320400363,
         "normal": 0,
         "radial": 0
       }
@@ -19,9 +19,9 @@
       "met": 6397,
       "system": "ICPS",
       "dv": {
-        "prograde": 2.604851666855325,
+        "prograde": 2.6048516178218524,
         "normal": 0,
-        "radial": -0.42713991199209744
+        "radial": -0.4271398846466777
       },
       "hold": true
     },
@@ -35,31 +35,40 @@
       }
     },
     "E8": {
-      "met": 48692.11726246452,
+      "met": 48692.114233942026,
       "system": "MAIN",
       "dv": {
-        "prograde": 0.006871895011810923,
+        "prograde": 0.006871899871739517,
         "normal": 0,
         "radial": 0
       }
     },
     "E9": {
-      "met": 90521.91130359347,
+      "met": 90521.90515089524,
       "system": "MAIN",
       "dv": {
-        "prograde": 0.3669889766344021,
+        "prograde": 0.36699040737014316,
         "normal": 0,
         "radial": 0
       }
     }
   },
   "nominal": {
-    "insertionSpeed": 8.297559219633678,
-    "insertionFpaDeg": 4.029321533189284,
-    "flybyAltitude": 6512.979357405135,
-    "flybyMet": 434835.0159726123,
-    "eiMet": 780793.837962545,
-    "eiFpaDeg": -5.658915465579883,
-    "eiSpeed": 10.995338614186306
+    "insertionSpeed": 8.297559234702778,
+    "insertionFpaDeg": 4.02932125770845,
+    "flybyAltitude": 6512.997050299649,
+    "flybyMet": 434824.37424083654,
+    "eiMet": 780791.9524292761,
+    "eiFpaDeg": -5.6609617872482865,
+    "eiSpeed": 10.996873083281368,
+    "landingTarget": {
+      "angleDeg": 7.0258350652082555
+    },
+    "cmRaiseDuration": 17.977457307364045,
+    "drogueMet": 781431.5230756125,
+    "drogueTargetMiss": 1.4292523012999583,
+    "peakG": 3.6867945150632977,
+    "blackoutStart": 780821.5448771995,
+    "blackoutEnd": 781210.5251796178
   }
 }

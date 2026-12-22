@@ -61,6 +61,10 @@ export function evaluateAlarms(s: SimState): AlarmCondition[] {
   if (s.comms.los) {
     out.push({ id: 'los', level: 'CAUTION', text: tr('alm.los') });
   }
+  // Entry: the flown plus predicted load against the NASA‑STD‑3001 return-crew curve.
+  if (s.entry?.guidance.gWarn) {
+    out.push({ id: 'g-limit', level: 'WARNING', text: tr('alm.gLimit') });
+  }
   // With the automatic crew the separation happens on its own further down: no need to warn.
   if (postTli && !s.vehicle.cmSeparated && !s.switches.autoCrew && timeToEntry(s) <= CM_SEP_PROMPT_LEAD_TIME) {
     out.push({ id: 'cm-sep', level: 'CAUTION', text: tr('alm.cmSep') });

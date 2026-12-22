@@ -19,10 +19,10 @@ import { KM_TO_SCENE } from './worldToScene';
 const TOP_KM = EI_ALTITUDE;
 
 /**
- * Air column above sea level (km of air at sea-level density): the integral of the density.
- * With the model's table it is ~7.2 km; the real one (surface pressure / g / sea-level density)
- * is ~8.4 km, because the table's lowest layer falls too fast. The optical depth below is
- * normalized with this same column, so the drawn air keeps the intended vertical depth.
+ * Air column above sea level (km of air at sea-level density): the integral of the physics'
+ * density. Since session 60 it is ~8.45 km, the real column (surface pressure / g / sea-level
+ * density); with the old table's lowest layer it was ~7.2 km. The optical depth below is normalized
+ * with this same column, so the drawn air keeps the intended vertical depth.
  */
 export const AIR_COLUMN_KM = ((): number => {
   const dh = 0.01;

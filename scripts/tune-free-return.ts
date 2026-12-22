@@ -6,10 +6,14 @@
  * 2. Free return. Variables: lunar phase (moonAngle0Deg, equivalent to choosing the
  *    launch date) and TLI Δv. Targets:
  *      a. lunar flyby altitude = 6,513 km;
- *      b. flight-path angle at entry interface = corridor target.
+ *      b. flight-path angle at entry interface = corridor target after the nominal 18 s CM raise
+ *         burn ([SPL]): the free return is tuned so the trajectory before that burn needs exactly it.
  *    Method: coarse grid (for each Δv, the phases that give the requested flyby and their
  *    return perigee error), then 2D Newton flying the whole mission,
  *    alternated with the recalibration of the Earth orbit.
+ *    These flights stop at the entry interface (the guided entry does not change them).
+ * 3. Entry: the landing target (nominal EI sub-point + 3,148 km, fixed to the Earth) and a full
+ *    nominal flight to the drogue altitude, whose results go to the `nominal` block.
  *
  * Usage: npm run tune   →  writes src/sim/mission/params.json
  */
@@ -20,7 +24,7 @@ import { perigeeRadiusForEntry } from '../src/sim/guidance';
 import { add, sub } from '../src/sim/math/vec3';
 import { MISSION_PARAMS, MissionParams } from '../src/sim/mission/params';
 import { SimState, ephemerisOf } from '../src/sim/state';
-import { bisect, calibrate, fly, flyFrom, saveParams, withBurn } from './lib/calibration';
+import { bisect, calibrate, fly, flyFrom, saveParams, withBurn, withNominalEntry } from './lib/calibration';
 import { writeNominalPath } from './lib/nominal-path';
 
 const DAY = 86400;
@@ -37,7 +41,9 @@ interface Miss {
 /**
  * Reads from a flown mission the flyby and the perigee error of the FIRST return to
  * Earth. If the spacecraft passes perigee without entering, it stays in an orbit of several days
- * and may enter on a later pass: that entry does not count.
+ * and may enter on a later pass: that entry does not count. When the CM raise burn was computed
+ * (EI − 16 min), the error is the one the nominal 18 s burn would leave (`miss18`), so the free
+ * return makes that burn exactly nominal; the closed-loop burn then puts EI on the target.
  */
 function measure(s: SimState): Miss {
   const per = s.record.perilune;
@@ -45,7 +51,9 @@ function measure(s: SimState): Miss {
   const peri = s.record.apsides.find((a) => a.type === 'periapsis' && a.t > per.t);
   const ei = s.record.ei;
   if (ei && (!peri || ei.t < peri.t)) {
-    return { alt: per.altitude, rpMiss: ei.rp - perigeeRadiusForEntry(ei.energy, ENTRY_CORRIDOR.target), tReturn: ei.t };
+    const raise = s.record.cmRaise;
+    const rpMiss = raise && raise.t > per.t ? raise.miss18 : ei.rp - perigeeRadiusForEntry(ei.energy, ENTRY_CORRIDOR.target);
+    return { alt: per.altitude, rpMiss, tReturn: ei.t };
   }
   if (!peri) return { alt: per.altitude, rpMiss: Infinity, tReturn: null };
   return { alt: per.altitude, rpMiss: peri.radius - perigeeRadiusForEntry(Math.min(peri.energy, -0.01), ENTRY_CORRIDOR.target), tReturn: peri.t };
@@ -55,7 +63,7 @@ function measure(s: SimState): Miss {
 
 function coarse(base: MissionParams): { theta: number; dv: number } {
   // State at the TLI ignition instant. Up to there the lunar phase has almost no influence.
-  const pre = fly(withBurn(base, 'E9', { prograde: 0 }), base.burns.E9.met);
+  const pre = fly(withBurn(base, 'E9', { prograde: 0 }), base.burns.E9.met, { stopAtEi: true });
   const eph0 = ephemerisOf(pre);
   const t = pre.t;
   const e0 = eph0.earth(t);
@@ -134,7 +142,7 @@ const withTli = (p: MissionParams, theta: number, dv: number): MissionParams =>
   withBurn({ ...p, moonAngle0Deg: theta }, 'E9', { prograde: dv });
 
 function evaluate(p: MissionParams): { alt: number; rpMiss: number } {
-  const m = measure(fly(p, p.burns.E9.met + 12 * DAY));
+  const m = measure(fly(p, p.burns.E9.met + 12 * DAY, { stopAtEi: true }));
   if (m.alt === null) throw new Error('evaluate: la trayectoria no pasa por la esfera de influencia lunar');
   if (!Number.isFinite(m.rpMiss)) throw new Error('evaluate: la trayectoria no vuelve a la Tierra');
   return { alt: m.alt, rpMiss: m.rpMiss };
@@ -187,20 +195,12 @@ for (let pass = 0; pass < 5; pass++) {
 }
 params = withTli(params, theta, dv);
 
-const s = fly(params);
+// The entry is not in the loop above: the landing target and the full nominal flight go at the end.
+const nominal = withNominalEntry(params);
+params = nominal.params;
+const s = nominal.state;
+const e = s.entry;
 if (!s.record.perilune || !s.record.ei || !s.outcome || !s.record.insertion) throw new Error('La misión nominal no llega a la interfaz de entrada.');
-params = {
-  ...params,
-  nominal: {
-    insertionSpeed: s.record.insertion.speed,
-    insertionFpaDeg: s.record.insertion.fpaDeg,
-    flybyAltitude: s.record.perilune.altitude,
-    flybyMet: s.record.perilune.t,
-    eiMet: s.record.ei.t,
-    eiFpaDeg: s.record.ei.fpaDeg,
-    eiSpeed: s.record.ei.speed,
-  },
-};
 saveParams(params);
 writeNominalPath(params);
 
@@ -217,6 +217,17 @@ console.log(`TLI: ignición MET ${formatMet(tli.met)}, Δv ${(tli.dv.prograde * 
 console.log(`Sobrevuelo: MET ${formatMet(s.record.perilune.t)}, altitud ${s.record.perilune.altitude.toFixed(2)} km`);
 console.log(`EI: MET ${formatMet(s.record.ei.t)}, γ = ${s.record.ei.fpaDeg.toFixed(4)}°, V = ${s.record.ei.speed.toFixed(4)} km/s`);
 console.log(`Ida: ${((s.record.perilune.t - tli.met) / DAY).toFixed(2)} d · Vuelta: ${((s.record.ei.t - s.record.perilune.t) / DAY).toFixed(2)} d · Total: ${(s.record.ei.t / DAY).toFixed(2)} d`);
+const eiT = s.record.ei.t;
+const raise = s.record.cmRaise;
+console.log(`Encendido de elevación del CM: ${raise ? `${raise.duration.toFixed(2)} s, ${(raise.dv * 1000).toFixed(3)} m/s en MET ${formatMet(raise.t)}` : 'no'}`);
+const target = params.nominal.landingTarget?.angleDeg ?? NaN;
+console.log(`Objetivo de amerizaje: ${target.toFixed(4)}° (${((target * Math.PI) / 180 * R_EARTH).toFixed(0)} km) al este de la plataforma sobre la traza`);
+const dr = s.record.drogue;
+if (dr) console.log(`De frenado (23.400 ft): EI + ${(dr.t - eiT).toFixed(1)} s, a ${dr.targetMiss.toFixed(2)} km del objetivo (${dr.aimMiss.toFixed(2)} km del punto de apertura), ${(dr.speed * 1000).toFixed(0)} m/s`);
+if (e) {
+  console.log(`Pico de g: ${e.gMax.toFixed(2)} g en EI + ${(e.gMaxT - eiT).toFixed(0)} s · flujo máximo ${e.fluxMax.toFixed(1)} W/cm² · calor acumulado ${(e.heat / 1000).toFixed(2)} kJ/cm²`);
+  console.log(`Apagón: EI + ${e.blackoutStart !== null ? (e.blackoutStart - eiT).toFixed(0) : '—'} s a EI + ${e.blackoutEnd !== null ? (e.blackoutEnd - eiT).toFixed(0) : '—'} s · inversiones ${e.guidance.reversals}`);
+}
 const pr = s.propulsion;
 const preSep = fly(params, (s.record.cmSepAt ?? s.t) - 60);
 console.log(`Δv ICPS: ${(pr.icpsDvUsed * 1000).toFixed(1)} m/s · Δv Orion: ${(pr.orionDvUsed * 1000).toFixed(1)} m/s · propelente del módulo de servicio antes de separarlo: ${preSep.propulsion.prop[3].toFixed(0)} kg`);

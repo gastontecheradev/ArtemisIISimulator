@@ -53,7 +53,8 @@ export function timeline(params: MissionParams): readonly MissionEvent[] {
     ev('E12', 'CREW', null),
     ev('E13', 'CREW', null),
     ev('E14', 'NONE', n.eiMet || null),
-    ev('E15', 'NONE', n.eiMet || null),
+    // For now E15 is reached at the drogue altitude, where the physics ends (stage 2 of the entry plan).
+    ev('E15', 'NONE', n.drogueMet || n.eiMet || null),
   ];
 }
 

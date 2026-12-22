@@ -7,6 +7,7 @@ import { tr } from './i18n';
 import { ShipState } from './integrator';
 import { Vec3, add, distance, vec3 } from './math/vec3';
 import { COUNT_START } from './mission/countdown';
+import { BankRamp, EntryGuidance, INITIAL_GUIDANCE } from './mission/entryGuidance';
 import { MissionParams } from './mission/params';
 import { Phase } from './mission/phases';
 import { EventId } from './mission/timeline';
@@ -78,8 +79,11 @@ export interface AutoBurn {
 }
 
 /** Burn in progress: the engine thrusts until `tEnd` (or until it is cut off or runs out of propellant). */
+/** Burns in space: the ICPS's automatic ones, the crew maneuvers and the capsule's raise burn (CMR). */
+export type BurnId = 'E4' | 'E5' | ManeuverId | 'CMR';
+
 export interface ActiveBurn {
-  readonly id: 'E4' | 'E5' | ManeuverId;
+  readonly id: BurnId;
   readonly system: PropSystem;
   readonly tStart: number;
   readonly tEnd: number;
@@ -173,8 +177,10 @@ export interface EntryRecord extends EntryInterface {
 
 export type OutcomeKind =
   | 'success'
-  | 'entry-shallow'
-  | 'entry-steep'
+  /** The capsule climbed back above entry interface: it skipped off the atmosphere. */
+  | 'entry-skip'
+  /** The flown load exceeded the NASA‑STD‑3001 emergency curve. */
+  | 'entry-g'
   | 'entry-no-sep'
   | 'reentry-early'
   | 'crash'
@@ -206,6 +212,53 @@ export interface MissionRecord {
   } | null;
   /** Maximum dynamic pressure of the ascent (Pa) and when it occurred. */
   readonly maxQ: { readonly t: number; readonly q: number; readonly logged: boolean } | null;
+  /** CM raise burn (EI − 16 min): when, the Δv the closed loop asked for and its duration. */
+  readonly cmRaise: {
+    readonly t: number;
+    /** Ideal Δv along the local horizontal (km/s; negative = backwards). */
+    readonly dv: number;
+    readonly duration: number;
+    /**
+     * Perigee error (km) the nominal 18 s burn would leave against the one of the target EI angle:
+     * what the free-return tuning nulls, so the closed loop needs ~18 s in the nominal.
+     */
+    readonly miss18: number;
+  } | null;
+  /** Drogue deploy altitude reached: for now the end of the physics. */
+  readonly drogue: {
+    readonly t: number;
+    /** Ground distance to the aim point of the drogues and to the landing target (km). */
+    readonly aimMiss: number;
+    readonly targetMiss: number;
+    /** Speed relative to the air (km/s). */
+    readonly speed: number;
+  } | null;
+}
+
+/** The capsule's entry, from the CM/SM separation (E13) on. */
+export interface EntryState {
+  /** MET of the entry interface (null before it): the guidance cycles run at eiT + n·cycle. */
+  readonly eiT: number | null;
+  /** Index of the next guidance cycle. */
+  readonly cycle: number;
+  readonly guidance: EntryGuidance;
+  /** Bank angle (rad): a ramp toward the last command. */
+  readonly bank: BankRamp;
+  /** Landing target and aim point of the drogue deploy (ground angles, rad), set at EI. */
+  readonly target: number | null;
+  readonly aim: number | null;
+  /** Sensed X-axis load at each guidance cycle (g). */
+  readonly gHistory: readonly number[];
+  readonly gMax: number;
+  readonly gMaxT: number;
+  /** Heat absorbed at the stagnation point since EI (J/cm²): integrated with the state. */
+  readonly heat: number;
+  /** Highest stagnation heat flux at a cycle (W/cm²) and when. */
+  readonly fluxMax: number;
+  readonly fluxMaxT: number;
+  /** Radio blackout (plasma): start and end. */
+  readonly blackoutStart: number | null;
+  readonly blackoutEnd: number | null;
 }
 
 export type DebrisKind = 'SRB' | 'LAS' | 'FAIRING' | 'CORE' | 'ICPS' | 'SM' | 'CUBESAT';
@@ -267,9 +320,13 @@ export interface SimState {
   readonly trailNextT: number;
   readonly debris: readonly Debris[];
   readonly record: MissionRecord;
+  /** The capsule's entry (null before E13). */
+  readonly entry: EntryState | null;
   readonly outcome: Outcome | null;
   /** Without prediction, alarms or jettisoned parts: for scripts and tests. */
   readonly headless: boolean;
+  /** The clock stops at entry interface (the tuning flights, which do not need the entry). */
+  readonly stopAtEi: boolean;
 }
 
 const ephCache = new Map<number, Ephemeris>();
@@ -302,6 +359,27 @@ function maneuver(
 export interface InitOptions {
   headless?: boolean;
   autoCrew?: boolean;
+  stopAtEi?: boolean;
+}
+
+/** Entry state at the CM/SM separation: bank at 0° (full lift up) and nothing flown yet. */
+export function initialEntry(t: number): EntryState {
+  return {
+    eiT: null,
+    cycle: 0,
+    guidance: INITIAL_GUIDANCE,
+    bank: { t, from: 0, to: 0, rate: 1 },
+    target: null,
+    aim: null,
+    gHistory: [],
+    gMax: 0,
+    gMaxT: t,
+    heat: 0,
+    fluxMax: 0,
+    fluxMaxT: t,
+    blackoutStart: null,
+    blackoutEnd: null,
+  };
 }
 
 /** Initial MET: T‑10 min, when the ground launch sequencer starts the terminal count. */
@@ -375,9 +453,22 @@ export function createInitialState(params: MissionParams, opts: InitOptions = {}
     trail: [{ t: INITIAL_MET, r: ship.r, alt: LAUNCH_SITE_HEIGHT, phase: 'ASCENSO', net: 'NSN', prox: false }],
     trailNextT: 0,
     debris: [],
-    record: { apsides: [], perilune: null, ei: null, tliAt: null, icpsSepAt: null, cmSepAt: null, insertion: null, maxQ: null },
+    record: {
+      apsides: [],
+      perilune: null,
+      ei: null,
+      tliAt: null,
+      icpsSepAt: null,
+      cmSepAt: null,
+      insertion: null,
+      maxQ: null,
+      cmRaise: null,
+      drogue: null,
+    },
+    entry: null,
     outcome: null,
     headless: opts.headless ?? false,
+    stopAtEi: opts.stopAtEi ?? false,
   };
 }
 

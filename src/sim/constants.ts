@@ -21,6 +21,14 @@
  *   Mission", 2017-06-14 (nasa.gov/centers-and-facilities/kennedy/): pad elevation.
  * - [OSM] © OpenStreetMap contributors (ODbL), via the Overpass API: only the positions (and the
  *   tank footprints) of elements around LC‑39B, credited in the app's Credits.
+ * - [SPL] NASA, "Artemis II Flight Day 10: Live Re-Entry Updates", blog, 2026-04-10: what the
+ *   entry actually did (separation, raise burn, EI, blackout, drogues, splashdown).
+ * - [FB]  NASA, "Artemis II Flight Day 10: Crew Sets for Final Burn, Splashdown", blog,
+ *   2026-04-10: the 18 s raise burn and the expected 3.9 g.
+ * - [A1E] Rea, McNamara and Kane, "Orion Artemis I Entry Performance", AAS 24‑174 (NTRS
+ *   20240000024): PredGuid phases and thresholds, bank rates, landing requirement.
+ * - [STD3001] NASA‑STD‑3001 vol. 2 rev. D (2023), table 6.5‑1, requirement [V2 6064]: sustained
+ *   X-axis (chest-to-back) acceleration limits, seated.
  */
 
 // --- Physics ---
@@ -407,6 +415,100 @@ export const CM_SEP_LEAD_TIME = PUBLISHED_MET.ei - PUBLISHED_MET.cmSep; // 1,200
 /** Lead time with which the separation is requested from the crew (and the procedure opens). */
 export const CM_SEP_PROMPT_LEAD_TIME = 2 * CM_SEP_LEAD_TIME;
 export const WARP_LEVELS = [1, 10, 100, 1000, 10000] as const;
+
+// --- Entry (stage 2 of the entry plan) ---
+/** [SPL] CM raise burn at 19:37 EDT and EI at 19:53: 16 min before entry interface. */
+export const CM_RAISE_LEAD_TIME = 16 * 60; // s
+/** [FB] Nominal duration of the CM raise burn ("an 18-second burn"). */
+export const CM_RAISE_NOMINAL_DURATION = 18; // s
+/**
+ * Longest raise burn the closed loop may command (s). ASSUMPTION: three times the nominal,
+ * so the capsule keeps most of its 150 kg of RCS propellant (also an assumption) for the entry.
+ */
+export const CM_RAISE_MAX_DURATION = 3 * CM_RAISE_NOMINAL_DURATION;
+/**
+ * [SPL] Ground range from EI to the splashdown site: "about 1,956 statute miles" (3,148 km).
+ * The landing target is the sub-point of the nominal EI plus this distance along the ground track.
+ */
+export const EI_TO_SPLASHDOWN_RANGE = 1956 * MI_TO_KM; // km
+/** [SPL] Drogue deploy at 23,400 ft (7.132 km): for now the physics ends there (stage 3 adds the parachutes). */
+export const DROGUE_DEPLOY_ALTITUDE = 23400 * FT_TO_KM; // km
+/**
+ * [SPL] The drogues opened "0.8 miles" from the splashdown point. The guidance aims the drogue
+ * point that far short of the landing target, along the track, to leave room for the descent
+ * under parachutes.
+ */
+export const DROGUE_TO_SPLASHDOWN_RANGE = 0.8 * MI_TO_KM; // km
+/**
+ * [A1E] Orion's landing accuracy requirement, 5.4 nmi (10 km). The nominal has to reach the
+ * drogue point within it.
+ */
+export const LANDING_ACCURACY = 5.4 * NM_TO_KM; // km
+/**
+ * Entry guidance cycle (s). The command only changes at EI + n·cycle, so the result does not
+ * depend on how frames split the time. ASSUMPTION: PredGuid's real rate is not in [A1E].
+ */
+export const ENTRY_GUIDANCE_CYCLE = 2; // s
+/**
+ * Bank magnitude profile of the predictor: linear in the air-relative speed, from the value being
+ * solved at the current speed down to `finalDeg` at `finalSpeed` (km/s), constant below. ASSUMPTION
+ * (a modeling choice, as in current predictor-correctors): PredGuid's internal profile is not public.
+ * 5° at 5 km/s gives a single g peak of ~3.7 g after EI in the nominal (published forecast
+ * ~3.9 g, [SPL]); a larger final bank at lower speed made a second plunge of 4–5 g near 7 km/s.
+ */
+export const ENTRY_BANK_PROFILE = { finalDeg: 5, finalSpeed: 5 } as const;
+/**
+ * [A1E] Initial roll: bank held at 0° until the vertical speed rises above −700 ft/s. If holding
+ * lift up would overshoot even with full lift down afterward, the roll is held at 180° instead,
+ * as Apollo chose its initial roll (a modeling choice: [A1E] only describes the lift-up case).
+ */
+export const ENTRY_INITIAL_ROLL_HDOT = -700 * FT_TO_KM; // km/s
+/** [A1E] The bank magnitude is frozen when less than 100 nmi of range remain. */
+export const ENTRY_BALLISTIC_RANGE = 100 * NM_TO_KM; // km
+/** [A1E] Terminal phase from 1,000 ft/s relative to the air: the heading is held to the drogues. */
+export const ENTRY_TERMINAL_SPEED = 1000 * FT_TO_KM; // km/s
+/** [A1E] Bank rates of the guidance: 15°/s in the reversals and ~10°/s otherwise. */
+export const BANK_RATE = (10 * Math.PI) / 180; // rad/s
+export const BANK_REVERSAL_RATE = (15 * Math.PI) / 180; // rad/s
+/**
+ * Lateral corridor of the bank reversals (km), as Apollo's: the sign of the bank flips when the
+ * target's lateral offset from the velocity plane exceeds a + b·(V/V_EI)². ASSUMPTION
+ * (Apollo-like shape, constants chosen for a few reversals in the nominal).
+ */
+export const ENTRY_LATERAL_CORRIDOR = { base: 1.5, slope: 30, refSpeed: 11 } as const;
+/**
+ * G-limiter of the guidance: with the sensed X-axis load above this the bank goes to full lift up
+ * while still descending. [A1E] says it acts in the final phase but not its threshold:
+ * ASSUMPTION, below the return-crew curve of [STD3001] for 90 s (5 g) and above the nominal ~3.9 g.
+ */
+export const ENTRY_G_LIMIT = 4.5; // g
+/**
+ * [STD3001] Sustained X-axis acceleration limits, seated: [duration (s), g]. The return-crew
+ * (deconditioned) curve raises a predictive WARNING; the emergency curve ends the mission if flown.
+ */
+export const G_CURVE_RETURN: readonly (readonly [number, number])[] = [
+  [0.5, 14],
+  [10, 10],
+  [30, 8],
+  [50, 6.3],
+  [90, 5],
+  [120, 4.3],
+  [150, 4],
+  [10000, 4],
+];
+export const G_CURVE_EMERGENCY: readonly (readonly [number, number])[] = [
+  [0.5, 38],
+  [120, 8.8],
+  [300, 7.5],
+  [1200, 5],
+];
+/**
+ * Radio blackout: while the stagnation-point heat flux (Sutton–Graves, nose radius 6 m) exceeds
+ * this (W/cm²). ASSUMPTION, calibrated so the nominal blackout ends at EI + 7 min as in [SPL]
+ * ("about six minutes"; comms back at 20:00 EDT, EI at 19:53): it is not an electron-density
+ * model. It then starts ~30 s after EI, so it lasts ~6.5 min.
+ */
+export const BLACKOUT_HEAT_FLUX = 11; // W/cm²
 
 // --- Attitude (ASSUMPTIONS: I could not find Orion's real maneuver rates) ---
 /** Rate at which the autopilot reorients the spacecraft (rad/s). */

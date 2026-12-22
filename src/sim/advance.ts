@@ -8,12 +8,20 @@ import {
   ATTITUDE_TOLERANCE,
   BURN_LEAD_TIME,
   BURN_WINDOW_TOLERANCE,
+  CM_RAISE_LEAD_TIME,
+  CM_RAISE_MAX_DURATION,
+  CM_RAISE_NOMINAL_DURATION,
   CM_SEP_LEAD_TIME,
   CM_SEP_PROMPT_LEAD_TIME,
   CUBESAT_DEPLOYMENTS,
   CUBESAT_DEPLOY_SPEED,
+  DROGUE_TO_SPLASHDOWN_RANGE,
   EARTH_MOON_DISTANCE,
+  EI_TO_SPLASHDOWN_RANGE,
   ENTRY_CORRIDOR,
+  ENTRY_GUIDANCE_CYCLE,
+  GM_EARTH,
+  G_CURVE_EMERGENCY,
   ICPS_DISPOSAL_DV,
   LOST_DISTANCE,
   MET_E6_PROX_OPS_END,
@@ -22,22 +30,26 @@ import {
   RHC_RATE,
   R_EARTH,
 } from './constants';
-import { SimEvent, integrateWithEvents } from './events';
+import { airRelative, cmAero, entryForces, exceedsCurve, liftDirection, liftFrame, trimAxis } from './entry';
+import { ENTRY_TERMINAL, SimEvent, SimEventType, integrateWithEvents } from './events';
 import { formatDvMs, formatMet, formatNumber } from './format';
 import { tr } from './i18n';
+import { perigeeRadiusForEntry } from './guidance';
 import { ShipState, integrate } from './integrator';
 import { Vec3, add, cross, distance, dot, length, normalize, scale, sub } from './math/vec3';
 import { ASCENT_SEQUENCE, airPathTangent, ascentDirection } from './mission/ascent';
 import { isPostTli } from './mission/phases';
 import { COUNTDOWN, MET_ALS } from './mission/countdown';
+import { bankAt, groundAngle, groundDistance, groundPoint, guidanceCycle, rampEnd, rampToward } from './mission/entryGuidance';
 import { MANEUVER_TITLE, firstIncompleteProcedure, isManeuverId, procedureComplete } from './mission/procedures';
 import { EventId, eventNumber } from './mission/timeline';
-import { earthElements, timeToEntry } from './orbit';
+import { earthElements, orbitElements, timeToEntry } from './orbit';
 import { PowerInput, forces, makeDrag, makePower } from './power';
 import { Prediction, entryInterfaceOf, periluneOf, propagate, sampleInterval } from './propagate';
 import { PropSystem, SYSTEM_ENGINE, burnBlocker } from './propulsion';
 import {
   Alarm,
+  BurnId,
   Debris,
   DebrisKind,
   LogLevel,
@@ -46,15 +58,30 @@ import {
   Outcome,
   SimState,
   ephemerisOf,
+  initialEntry,
   padState,
 } from './state';
-import { ENGINES, EngineId, G0, MASS, PropLoad, SRB_SEPARATION_SPEED, TANK, TANK_COUNT, burnDuration, totalMass } from './vehicle';
+import {
+  ENGINES,
+  EngineId,
+  G0,
+  MASS,
+  PropLoad,
+  SRB_SEPARATION_SPEED,
+  TANK,
+  TANK_COUNT,
+  burnDuration,
+  dvForDuration,
+  totalMass,
+} from './vehicle';
 
 /** Working copy of a state: mutated locally and returned as a new state. */
 export type Draft = { -readonly [K in keyof SimState]: SimState[K] };
 
 const DAY = 86400;
 const Z: Vec3 = { x: 0, y: 0, z: 1 };
+/** Once crossed, the entry interface is not detected again (the capsule's physics goes on). */
+const IGNORE_EI: ReadonlySet<SimEventType> = new Set<SimEventType>(['ei']);
 /** Cap on integrator sub-steps per call, so the browser does not freeze. */
 export const DEFAULT_MAX_STEPS = 1500;
 
@@ -83,7 +110,8 @@ function pushTrail(d: Draft, t: number, s: ShipState): void {
   });
   // With engines firing the trajectory changes fast: sample more often.
   const natural = sampleInterval(s, t, eph);
-  d.trailNextT = t + (d.phase === 'ASCENSO' ? Math.min(3, natural) : d.burn ? Math.min(10, natural) : natural);
+  const entering = d.entry !== null && d.entry.eiT !== null;
+  d.trailNextT = t + (d.phase === 'ASCENSO' || entering ? Math.min(3, natural) : d.burn ? Math.min(10, natural) : natural);
 }
 
 export function setManeuver(d: Draft, id: ManeuverId, patch: Partial<Maneuver>): void {
@@ -133,7 +161,37 @@ export function powerInputOf(s: SimState): PowerInput | null {
           ? () => fixed
           : burnDirection(s.burn.dv, eph)
         : () => hold;
-  return { eph, cfg: s.vehicle, engines, direction, srbIgnition: 0, gLimit: s.params.ascent.gLimit, rcsSign: s.thc };
+  // A burn on a translation system thrusts forward; otherwise the RCS follows the hand controller.
+  const rcsSign = s.burn && (s.burn.system === 'RCS' || s.burn.system === 'CM') ? 1 : s.thc;
+  const entry = s.vehicle.cmSeparated ? s.entry : null;
+  return {
+    eph,
+    cfg: s.vehicle,
+    engines,
+    direction,
+    srbIgnition: 0,
+    gLimit: s.params.ascent.gLimit,
+    rcsSign,
+    // The heat is integrated from EI on: there the guidance cycles keep the steps short, and above
+    // it the error control (on position and velocity only) would take long steps through a flux
+    // that grows exponentially.
+    entry: entry ? { bank: (t: number) => bankAt(entry.bank, t), heat: entry.eiT !== null } : undefined,
+  };
+}
+
+/**
+ * Capsule attitude at trim (after E13): the nose (+X) π − α away from the backward air flow, tilted
+ * toward the lift of the current bank angle; +Y perpendicular to the velocity and the lift, so the
+ * body rolls with the bank.
+ */
+export function entryAxes(s: SimState): Axes {
+  const earth = ephemerisOf(s).earth(s.t);
+  const rRel = sub(s.ship.r, earth.r);
+  const vAir = sub(s.ship.v, airVelocity(s.ship.r, earth));
+  const f = liftFrame(rRel, vAir);
+  const bank = s.entry ? bankAt(s.entry.bank, s.t) : 0;
+  const alpha = cmAero(Math.max(0, length(rRel) - R_EARTH), length(vAir)).alpha;
+  return axesFrom(trimAxis(f, bank, alpha), cross(f.v, liftDirection(f, bank)));
 }
 
 /** Δv of the burn the autopilot has to orient the spacecraft for, if any. */
@@ -160,9 +218,9 @@ export function commandedDirection(s: SimState): Vec3 {
   const eph = ephemerisOf(s);
   if (s.phase === 'ASCENSO') return ascentDirection(s.params.ascent, s.ascentTan, eph)(s.t, s.ship.r, s.ship.v);
   if (s.burn?.fixedDir) return s.burn.fixedDir;
-  // After E13 the spacecraft axis (the capsule's nose) points backwards: the heat
-  // shield, at the base, faces the velocity, as in the real entry.
-  if (s.vehicle.cmSeparated && !s.burn) return normalize(sub(referenceBody(s.ship, s.t, eph).v, s.ship.v));
+  // After E13 the spacecraft axis (the capsule's nose) points backwards: the heat shield, at the
+  // base, faces the flow at the trim angle of attack, as in the real entry.
+  if (s.vehicle.cmSeparated && !s.burn) return entryAxes(s).x;
   const dv = attitudeTargetDv(s);
   if (dv) return burnDirection(dv, eph)(s.t, s.ship.r, s.ship.v);
   return normalize(sub(s.ship.v, referenceBody(s.ship, s.t, eph).v));
@@ -177,7 +235,8 @@ export function commandedDirection(s: SimState): Vec3 {
  */
 export function cruiseSense(s: SimState): 1 | -1 | 0 {
   if (s.phase === 'ASCENSO' || s.attitude.mode !== 'AUTO' || s.burn || s.thc !== 0) return 0;
-  if (s.vehicle.cmSeparated) return -1;
+  // Inside the atmosphere the drawing follows the real (trim) attitude.
+  if (s.vehicle.cmSeparated) return s.entry?.eiT != null ? 0 : -1;
   return attitudeTargetDv(s) === null ? 1 : 0;
 }
 
@@ -200,6 +259,7 @@ export function commandedAxes(s: SimState): Axes {
   const L = lvlhOf(s);
   const hold = s.attitude.lvlhHold;
   if (s.attitude.mode === 'LVLH' && hold) return axesFrom(fromFrame(L, hold.x), fromFrame(L, hold.y));
+  if (s.vehicle.cmSeparated && !s.burn) return entryAxes(s);
   return alignedAxes(commandedDirection(s), L, s.attitude.pitchAxis);
 }
 
@@ -245,8 +305,10 @@ function updateAttitude(d: Draft, dt: number): void {
   }
   const cmd = commandedAxes(d);
   const { axis, angle } = rotationBetween(body, cmd);
-  const thrusting = d.phase === 'ASCENSO' || d.burn !== null;
-  if (thrusting || angle <= ATTITUDE_SLEW_RATE * dt) {
+  // Under thrust the attitude is the thrust's; inside the atmosphere the capsule flies at trim,
+  // and the bank rates are those of the guidance (the bank ramp).
+  const locked = d.phase === 'ASCENSO' || d.burn !== null || (d.entry !== null && d.entry.eiT !== null);
+  if (locked || angle <= ATTITUDE_SLEW_RATE * dt) {
     if (angle > 1e-9) d.attitude = { ...a, dir: cmd.x, pitchAxis: cmd.y };
     return;
   }
@@ -346,14 +408,23 @@ function advanceDebris(d: Draft): void {
 
 // ---------- Burns ----------
 
-const burnTitle = (id: 'E4' | 'E5' | ManeuverId): string => (id === 'E4' || id === 'E5' ? tr(`burn.${id}`) : MANEUVER_TITLE[id]);
+const burnTitle = (id: BurnId): string => (id === 'E4' || id === 'E5' || id === 'CMR' ? tr(`burn.${id}`) : MANEUVER_TITLE[id]);
 
 /**
  * Fires an engine to deliver the requested Δv. The burn lasts as long as that
  * engine, with the current mass, takes to deliver that Δv; it shuts down on its own at the end (see `endBurn`).
  * Returns false (and logs it) if it is inhibited.
  */
-export function startBurn(d: Draft, id: 'E4' | 'E5' | ManeuverId, system: PropSystem, dv: DeltaV, eventId: EventId | null, hold = false): boolean {
+export function startBurn(
+  d: Draft,
+  id: BurnId,
+  system: PropSystem,
+  dv: DeltaV,
+  eventId: EventId | null,
+  hold = false,
+  /** Fixed inertial thrust direction (overrides `dv`'s components; `dv` still gives the magnitude). */
+  dir: Vec3 | null = null,
+): boolean {
   const title = burnTitle(id);
   const mag = dvMagnitude(dv);
   const blocker = d.burn ? tr('burn.blockerOther') : mag <= 0 ? tr('burn.blockerZero') : burnBlocker(system, mag, d.propulsion, d.vehicle);
@@ -364,7 +435,7 @@ export function startBurn(d: Draft, id: 'E4' | 'E5' | ManeuverId, system: PropSy
   const engine = ENGINES[SYSTEM_ENGINE[system]];
   const mass = totalMass(d.vehicle, d.propulsion.prop);
   const duration = burnDuration(engine, mass, mag);
-  const fixedDir = hold ? burnDirection(dv, ephemerisOf(d))(d.t, d.ship.r, d.ship.v) : null;
+  const fixedDir = dir ?? (hold ? burnDirection(dv, ephemerisOf(d))(d.t, d.ship.r, d.ship.v) : null);
   d.burn = { id, system, tStart: d.t, tEnd: d.t + duration, dv, massStart: mass, propStart: d.propulsion.prop[engine.tank], fixedDir };
   d.hNext = Math.min(d.hNext, 1);
   pushTrail(d, d.t, d.ship);
@@ -390,9 +461,11 @@ export function endBurn(d: Draft, reason: 'complete' | 'cutoff'): void {
   d.propulsion =
     b.system === 'ICPS'
       ? { ...p, icpsDvUsed: p.icpsDvUsed + delivered, icpsBurns: p.icpsBurns + 1 }
-      : b.system === 'MAIN'
+      : b.system === 'CM' || b.system === 'RCS'
+        ? { ...p, orionDvUsed: p.orionDvUsed + delivered, rcsDvUsed: p.rcsDvUsed + delivered }
+        : b.system === 'MAIN'
         ? { ...p, orionDvUsed: p.orionDvUsed + delivered, mainDvUsed: p.mainDvUsed + delivered, mainBurns: p.mainBurns + 1 }
-        : { ...p, orionDvUsed: p.orionDvUsed + delivered, auxDvUsed: p.auxDvUsed + delivered, auxBurns: p.auxBurns + 1 };
+          : { ...p, orionDvUsed: p.orionDvUsed + delivered, auxDvUsed: p.auxDvUsed + delivered, auxBurns: p.auxBurns + 1 };
   d.burn = null;
   pushTrail(d, d.t, d.ship);
   d.predictionDirty = true;
@@ -400,6 +473,7 @@ export function endBurn(d: Draft, reason: 'complete' | 'cutoff'): void {
   const short = delivered < planned - 1e-4;
   const why = tr(reason === 'cutoff' ? 'burn.cutoffManual' : short ? 'burn.depleted' : 'burn.complete');
   logTo(d, short ? 'CAUTION' : 'INFO', tr('burn.end', { id: b.id, why, dv: formatDvMs(delivered), dur: formatNumber(d.t - b.tStart, 0) }));
+  if (b.id === 'CMR') return;
   if (b.id === 'E4' || b.id === 'E5') {
     d.autoBurns = { ...d.autoBurns, [b.id]: { ...d.autoBurns[b.id], status: 'done' } };
     d.phase = b.id === 'E4' ? 'ORBITA_BAJA' : 'ORBITA_ALTA';
@@ -494,6 +568,7 @@ export function separateCm(d: Draft): void {
   if (d.burn && d.burn.system !== 'ICPS') endBurn(d, 'cutoff');
   d.vehicle = { ...d.vehicle, cmSeparated: true };
   d.record = { ...d.record, cmSepAt: d.t };
+  d.entry = initialEntry(d.t);
   d.switches = { ...d.switches, pyroArm: false, mainArm: false, auxArm: false };
   d.thc = 0;
   spawnDebris(d, 'SM', 'SM', [-1.2, 0], [-4.3, 0], 1.7e-3);
@@ -501,6 +576,86 @@ export function separateCm(d: Draft): void {
   setProp(d, [p[0], p[1], p[2], 0, p[4]]);
   mark(d, 'E13', d.ship.r, d.t);
   logTo(d, 'EVENT', tr('log.cmSep'), 'E13');
+}
+
+// ---------- Entry ----------
+
+/**
+ * CM raise burn ([SPL]: EI − 16 min), closed loop on the EI angle ([A1E]): the capsule's RCS
+ * thrusts along the local horizontal for as long as it takes to leave the two-body EI angle at
+ * the corridor target. The service module, separated 4 min before, stays on the steeper path
+ * that the tuning gives the stack. The burn is capped at CM_RAISE_MAX_DURATION (an assumption).
+ */
+function cmRaiseBurn(d: Draft): void {
+  if (d.burn || d.record.cmRaise || !d.vehicle.cmSeparated) return;
+  const tEi = timeToEntry(d);
+  // Too late to finish it before EI (a late manual separation): no burn.
+  if (!(tEi > CM_RAISE_MAX_DURATION + 60)) return;
+  const earth = ephemerisOf(d).earth(d.t);
+  const rRel = sub(d.ship.r, earth.r);
+  const vRel = sub(d.ship.v, earth.v);
+  const up = normalize(rRel);
+  const horizontal = normalize(sub(vRel, scale(up, dot(vRel, up))));
+  const rpMiss = (dv: number): number => {
+    const el = orbitElements(rRel, add(vRel, scale(horizontal, dv)), GM_EARTH);
+    return el.rp - perigeeRadiusForEntry(el.energy, ENTRY_CORRIDOR.target);
+  };
+  const engine = ENGINES.CMRCS;
+  const mass = totalMass(d.vehicle, d.propulsion.prop);
+  const dv18 = dvForDuration(engine, mass, CM_RAISE_NOMINAL_DURATION);
+  // Secant on the two-body perigee, which is almost linear in such a small Δv.
+  let a = 0;
+  let fa = rpMiss(a);
+  let b = dv18;
+  let fb = rpMiss(b);
+  for (let i = 0; i < 10 && Math.abs(fb) > 1e-7 && fb !== fa; i++) {
+    const c = b - (fb * (b - a)) / (fb - fa);
+    a = b;
+    fa = fb;
+    b = c;
+    fb = rpMiss(c);
+  }
+  const dvMax = dvForDuration(engine, mass, CM_RAISE_MAX_DURATION);
+  const dv = Math.max(-dvMax, Math.min(dvMax, b));
+  d.record = { ...d.record, cmRaise: { t: d.t, dv, duration: burnDuration(engine, mass, Math.abs(dv)), miss18: rpMiss(dv18) } };
+  if (Math.abs(dv) < 1e-7) return;
+  startBurn(d, 'CMR', 'CM', { prograde: Math.abs(dv), normal: 0, radial: 0 }, null, false, scale(horizontal, Math.sign(dv)));
+}
+
+/**
+ * One entry guidance cycle (every ENTRY_GUIDANCE_CYCLE s from EI): samples the sensed load, runs the
+ * guidance and starts the bank ramp toward the new command. Ends the mission if the flown load
+ * exceeds the NASA‑STD‑3001 emergency curve.
+ */
+function entryCycle(d: Draft): void {
+  const e = d.entry;
+  if (!e || e.eiT === null || e.aim === null) return;
+  const earth = ephemerisOf(d).earth(d.t);
+  const rRel = sub(d.ship.r, earth.r);
+  const vRel = sub(d.ship.v, earth.v);
+  const mass = totalMass(d.vehicle, d.propulsion.prop);
+  const f = entryForces(rRel, airRelative(rRel, vRel), mass);
+  const gHistory = [...e.gHistory, f.gx];
+  const g = guidanceCycle({ rRel, vRel, t: d.t, mass, aim: e.aim, gx: f.gx, gHistory, prev: e.guidance });
+  const peak = f.gx > e.gMax;
+  const hot = f.heatFlux > e.fluxMax;
+  d.entry = {
+    ...e,
+    cycle: e.cycle + 1,
+    guidance: g,
+    bank: rampToward(bankAt(e.bank, d.t), g.command, d.t),
+    gHistory,
+    gMax: peak ? f.gx : e.gMax,
+    gMaxT: peak ? d.t : e.gMaxT,
+    fluxMax: hot ? f.heatFlux : e.fluxMax,
+    fluxMaxT: hot ? d.t : e.fluxMaxT,
+  };
+  if (!g.converged && e.guidance.converged) logTo(d, 'WARNING', tr('log.entryNoSolution'));
+  if (g.limiting && !e.guidance.limiting) logTo(d, 'CAUTION', tr('log.gLimiter', { g: formatNumber(f.gx, 1) }));
+  if (exceedsCurve(gHistory, ENTRY_GUIDANCE_CYCLE, G_CURVE_EMERGENCY)) {
+    logTo(d, 'WARNING', tr('log.gEmergency'));
+    finish(d, 'entry-g', tr('out.gLoad', { g: formatNumber(Math.max(e.gMax, f.gx), 1) }));
+  }
 }
 
 function finish(d: Draft, kind: Outcome['kind'], text: string): void {
@@ -576,16 +731,62 @@ function handleEvent(d: Draft, ev: SimEvent): void {
       logTo(d, 'EVENT', tr('log.ei', { data }), 'E14');
       if (!postTli) {
         finish(d, 'reentry-early', tr('out.reentryEarly'));
-      } else if (!d.vehicle.cmSeparated) {
+      } else if (!d.vehicle.cmSeparated || !d.entry) {
         finish(d, 'entry-no-sep', tr('out.noSep'));
-      } else if (ei.fpaDeg > ENTRY_CORRIDOR.max) {
-        finish(d, 'entry-shallow', tr('out.shallow', { data }));
-      } else if (ei.fpaDeg < ENTRY_CORRIDOR.min) {
-        finish(d, 'entry-steep', tr('out.steep', { data }));
       } else {
-        logTo(d, 'EVENT', tr('log.e15'), 'E15');
-        finish(d, 'success', tr('out.success', { data }));
+        // EI is no longer the end: the guidance starts and aims at the landing target (the nominal
+        // one in params.json, fixed to the Earth; without it, 3,148 km past this EI).
+        const rRel = sub(ev.state.r, eph.earth(ev.t).r);
+        const nominal = d.params.nominal.landingTarget;
+        const target = nominal ? (nominal.angleDeg * Math.PI) / 180 : groundAngle(rRel, ev.t) + EI_TO_SPLASHDOWN_RANGE / R_EARTH;
+        d.entry = { ...d.entry, eiT: ev.t, target, aim: target - DROGUE_TO_SPLASHDOWN_RANGE / R_EARTH };
+        if (d.stopAtEi) {
+          d.clock = { ...d.clock, running: false };
+        } else if (!d.headless && d.clock.warp > 10) {
+          // D12 of the entry plan: down to ×10 at EI (the whole entry lasts ~10 min), without coming back on its own.
+          d.clock = { ...d.clock, warp: 10 };
+          d.warpRestore = null;
+        }
       }
+      break;
+    }
+    case 'ei-exit': {
+      // Terminal only for the capsule alone: it climbed back above EI after entering.
+      if (!d.vehicle.cmSeparated || !d.record.ei) break;
+      const ei = d.record.ei;
+      const data = tr('log.eiData', { fpa: formatNumber(ei.fpaDeg, 2), v: formatNumber(ei.speed, 3) });
+      logTo(d, 'WARNING', tr('log.skipOut'));
+      finish(d, 'entry-skip', tr('out.skip', { data }));
+      break;
+    }
+    case 'drogue': {
+      // Terminal only for the capsule alone. For now the physics ends here (stage 3 adds the parachutes).
+      if (!d.vehicle.cmSeparated) break;
+      const e = d.entry;
+      const earth = eph.earth(ev.t);
+      const rRel = sub(ev.state.r, earth.r);
+      const aimMiss = e?.aim != null ? groundDistance(rRel, groundPoint(e.aim, ev.t)) : NaN;
+      const targetMiss = e?.target != null ? groundDistance(rRel, groundPoint(e.target, ev.t)) : NaN;
+      const speed = length(sub(ev.state.v, airVelocity(ev.state.r, earth)));
+      d.record = { ...d.record, drogue: { t: ev.t, aimMiss, targetMiss, speed } };
+      mark(d, 'E15', ev.state.r, ev.t);
+      const miss = formatNumber(targetMiss, 1);
+      logTo(d, 'EVENT', tr('log.e15', { miss, v: formatNumber(speed * 1000, 0) }), 'E15');
+      finish(d, 'success', tr('out.success', { miss, g: formatNumber(e?.gMax ?? 0, 1) }));
+      break;
+    }
+    case 'blackout': {
+      const e = d.entry;
+      if (!e || e.eiT === null || e.blackoutStart !== null) break;
+      d.entry = { ...e, blackoutStart: ev.t };
+      logTo(d, 'CAUTION', tr('log.blackout'));
+      break;
+    }
+    case 'blackout-end': {
+      const e = d.entry;
+      if (!e || e.blackoutStart === null || e.blackoutEnd !== null) break;
+      d.entry = { ...e, blackoutEnd: ev.t };
+      logTo(d, 'INFO', tr('log.blackoutEnd', { min: formatNumber((ev.t - e.blackoutStart) / 60, 1) }));
       break;
     }
   }
@@ -723,6 +924,27 @@ function breakpoints(d: Draft): Breakpoint[] {
       logTo(x, 'INFO', tr('log.e10'), 'E10');
     });
   }
+  // Return to Earth: the automatic crew's CM/SM separation (EI − 20 min) and the CM raise burn
+  // (EI − 16 min). Their instants are fixed points of the predicted time to EI: each segment ends
+  // at the current estimate and they fire within a millisecond of it, whatever the frames.
+  if (isPostTli(d.phase) && !d.record.ei) {
+    const tEi = timeToEntry(d);
+    if (Number.isFinite(tEi)) {
+      const at = (lead: number): number => {
+        const tb = d.t + tEi - lead;
+        return tb - d.t < 1e-3 ? d.t : tb;
+      };
+      if (d.switches.autoCrew && !d.vehicle.cmSeparated) once('cm:auto', at(CM_SEP_LEAD_TIME), separateCm);
+      if (d.vehicle.cmSeparated && !d.record.cmRaise) once('cm:raise', at(CM_RAISE_LEAD_TIME), cmRaiseBurn);
+    }
+  }
+  // Entry guidance: a cycle every ENTRY_GUIDANCE_CYCLE s from EI, and a split where the bank ramp ends.
+  const e = d.entry;
+  if (e && e.eiT !== null) {
+    once(`entry:${e.cycle}`, e.eiT + e.cycle * ENTRY_GUIDANCE_CYCLE, entryCycle);
+    const end = rampEnd(e.bank);
+    if (end > d.t) once(`bank:${e.bank.t}`, end, () => undefined);
+  }
   return list;
 }
 
@@ -757,7 +979,6 @@ function stateTriggers(d: Draft, input: PowerInput | null): void {
       autoPause(d);
     }
   }
-  if (d.switches.autoCrew && tEi <= CM_SEP_LEAD_TIME) separateCm(d);
 }
 
 /**
@@ -843,10 +1064,12 @@ function mergeAlarms(d: Draft): void {
  */
 export function finalize(d: Draft, prev: SimState): SimState {
   const eph = ephemerisOf(d);
-  d.comms = commsStatus(d.ship.r, d.t, eph);
+  d.comms = commsStatus(d.ship.r, d.t, eph, d.ship.v);
   if (!d.headless) {
     advanceDebris(d);
-    if (!d.outcome && d.phase !== 'ASCENSO' && (d.predictionDirty || predictionStale(d))) {
+    // Inside the atmosphere a gravity-only prediction means nothing: none after EI.
+    if (d.record.ei) d.prediction = null;
+    else if (!d.outcome && d.phase !== 'ASCENSO' && (d.predictionDirty || predictionStale(d))) {
       d.prediction = predict(d);
       d.predictionDirty = false;
     }
@@ -896,11 +1119,15 @@ export function advance(state: SimState, dtSim: number, maxSteps = DEFAULT_MAX_S
       }
       const input = powerInputOf(d);
       const t0 = d.t;
+      // With the capsule's aerodynamics the heat absorbed goes along as one more state component.
+      const withHeat = input?.entry?.heat && d.entry ? [...d.propulsion.prop, d.entry.heat] : null;
       const res = integrateWithEvents(d.ship, d.t, tb, eph, {
         hInit: d.hNext,
         maxSteps: budget,
         power: input ? makePower(input) : undefined,
-        prop: input ? d.propulsion.prop : undefined,
+        prop: input ? (withHeat ?? d.propulsion.prop) : undefined,
+        terminal: d.vehicle.cmSeparated ? ENTRY_TERMINAL : undefined,
+        ignore: d.record.ei ? IGNORE_EI : undefined,
         onSample: (t, s) => {
           if (t >= d.trailNextT) pushTrail(d, t, s);
         },
@@ -913,6 +1140,7 @@ export function advance(state: SimState, dtSim: number, maxSteps = DEFAULT_MAX_S
         const rcs = ENGINES[thcEngine(d)];
         const before = d.propulsion.prop[rcs.tank];
         setProp(d, res.prop);
+        if (withHeat && d.entry) d.entry = { ...d.entry, heat: res.prop[TANK_COUNT] ?? d.entry.heat };
         // Propellant spent by RCS translation also counts as Orion Δv.
         if (d.thc !== 0 && !d.burn && before > res.prop[rcs.tank]) {
           const m1 = totalMass(d.vehicle, d.propulsion.prop);
@@ -928,7 +1156,8 @@ export function advance(state: SimState, dtSim: number, maxSteps = DEFAULT_MAX_S
       if (d.outcome) break;
       updateAttitude(d, d.t - t0);
       stateTriggers(d, input);
-      if (!res.complete) break;
+      // A terminal event that did not end the mission (the entry interface of the capsule) goes on.
+      if (!res.complete && !res.terminal) break;
     }
     // Triggers that fall exactly at the end of the segment.
     while (d.clock.running && !d.outcome) {

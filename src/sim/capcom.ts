@@ -234,8 +234,10 @@ export function capcomFeed(s: SimState): CapcomMessage[] {
     add(a.since + 2, 'caution', say('alarm', { text: a.text }));
   }
 
-  // Without link nothing arrives.
-  const linked = (t: number): boolean => !los.some(([a, b]) => t >= a && t <= b);
+  // Without link nothing arrives: behind the Moon or during the entry's plasma blackout.
+  const e = s.entry;
+  const blackout: [number, number][] = e?.blackoutStart != null ? [[e.blackoutStart, e.blackoutEnd ?? Infinity]] : [];
+  const linked = (t: number): boolean => ![...los, ...blackout].some(([a, b]) => t >= a && t <= b);
   return out
     .filter((m) => linked(m.t))
     .sort((p, q) => p.t - q.t);

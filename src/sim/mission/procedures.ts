@@ -26,6 +26,7 @@ export const SYSTEM_SWITCH: Readonly<Record<PropSystem, string>> = {
   AUX: 'AUX THR',
   ICPS: 'ICPS',
   RCS: 'RCS',
+  CM: 'CM RCS',
 };
 
 export type StepKind = 'AUTO' | 'CREW';

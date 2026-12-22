@@ -42,6 +42,20 @@ export interface MissionParams {
     readonly eiMet: number;
     readonly eiFpaDeg: number;
     readonly eiSpeed: number;
+    /**
+     * Landing target of the entry guidance, fixed to the Earth: the ground angle on the model plane,
+     * east of the launch pad, of the nominal EI sub-point plus 3,148 km ([SPL]). Written by the
+     * tuning from the nominal EI; until then the guidance aims 3,148 km past the actual EI.
+     */
+    readonly landingTarget?: { readonly angleDeg: number };
+    /** Controls of the full nominal flight to the drogue altitude (informative). */
+    readonly cmRaiseDuration?: number;
+    readonly drogueMet?: number;
+    /** Distance from the drogue point to the landing target (km). */
+    readonly drogueTargetMiss?: number;
+    readonly peakG?: number;
+    readonly blackoutStart?: number;
+    readonly blackoutEnd?: number;
   };
 }
 
