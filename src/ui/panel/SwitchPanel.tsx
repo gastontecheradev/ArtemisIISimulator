@@ -1,4 +1,16 @@
-import { ackAlarms, fireCmSeparation, fireEngine, fireIcpsSeparation, setDapMode, setRhc, setSwitch, setThc } from '../../sim/commands';
+import {
+  ackAlarms,
+  fireCmSeparation,
+  fireDrogueDeploy,
+  fireEngine,
+  fireIcpsSeparation,
+  fireMainDeploy,
+  fireRiserCut,
+  setDapMode,
+  setRhc,
+  setSwitch,
+  setThc,
+} from '../../sim/commands';
 import { DapMode, RotAxis, SimState, SwitchName } from '../../sim/state';
 import { T, useT } from '../i18n';
 import { act, setPanelUi } from '../store';
@@ -41,10 +53,20 @@ function Switch({
   hazard?: boolean;
   children: React.ReactNode;
 }): JSX.Element {
+  // A name with line breaks (the long labels of the descent backups) is drawn on several lines.
+  const lines = name.split('\n');
   return (
     <div className={`sw${hazard ? ' hazard' : ''}`}>
-      <span className="sw-label">
-        {name}
+      <span className={lines.length > 1 ? 'sw-label multi' : 'sw-label'}>
+        {lines.length > 1 ? (
+          <span className="sw-name">
+            {lines.map((l) => (
+              <span key={l}>{l}</span>
+            ))}
+          </span>
+        ) : (
+          name
+        )}
         <i className={`led ${led}`} />
       </span>
       <span className={up ? 'sw-pos on' : 'sw-pos'}>{upLabel}</span>
@@ -156,6 +178,15 @@ export function SwitchPanel({ s }: { s: SimState }): JSX.Element {
     done ? { led: 'done', state: t('sw.separated') } : { led: sw.pyroArm ? 'armed' : 'off', state: t('sw.attached') };
   const icps = sep(s.vehicle.icpsSeparated);
   const cm = sep(s.vehicle.cmSeparated);
+  // Descent backups (D6): they take the place of the spent separation levers at the CM/SM separation,
+  // so the plates stay in one row. Lever up and LED green once their step happened (automatic or not).
+  const ds = s.descent;
+  const backup = (done: boolean, doneState: string): { led: Led; state: string } =>
+    done ? { led: 'done', state: doneState } : { led: sw.pyroArm ? 'armed' : 'off', state: t('sw.stby') };
+  const drogue = backup(ds?.drogueT != null, t('sw.deployed'));
+  const mainDpl = backup(ds?.mainT != null, t('sw.deployed'));
+  const bagsOn = ds?.fixed != null && ds.bagsAt !== null && s.t >= ds.bagsAt;
+  const riser = backup(bagsOn, t('sw.bags'));
   return (
     <section className="switch-panel" data-tour="switches">
       <Plate id="F1" title={t('sw.F1')}>
@@ -170,16 +201,38 @@ export function SwitchPanel({ s }: { s: SimState }): JSX.Element {
             </button>
           </div>
         </Switch>
-        <Switch name="ICPS Sep" upLabel="Sep" downLabel="—" up={s.vehicle.icpsSeparated} led={icps.led} state={icps.state}>
-          <button className="lever-btn" data-press="icps-lever" disabled={over || s.vehicle.icpsSeparated} onClick={() => act(fireIcpsSeparation)} title={t('sw.actuate')}>
-            <Lever up={s.vehicle.icpsSeparated} />
-          </button>
-        </Switch>
-        <Switch name="CM/SM Sep" upLabel="Sep" downLabel="—" up={s.vehicle.cmSeparated} led={cm.led} state={cm.state}>
-          <button className="lever-btn" data-press="cm-lever" disabled={over || s.vehicle.cmSeparated} onClick={() => act(fireCmSeparation)} title={t('sw.actuate')}>
-            <Lever up={s.vehicle.cmSeparated} />
-          </button>
-        </Switch>
+        {!s.vehicle.cmSeparated ? (
+          <>
+            <Switch name="ICPS Sep" upLabel="Sep" downLabel="—" up={s.vehicle.icpsSeparated} led={icps.led} state={icps.state}>
+              <button className="lever-btn" data-press="icps-lever" disabled={over || s.vehicle.icpsSeparated} onClick={() => act(fireIcpsSeparation)} title={t('sw.actuate')}>
+                <Lever up={s.vehicle.icpsSeparated} />
+              </button>
+            </Switch>
+            <Switch name="CM/SM Sep" upLabel="Sep" downLabel="—" up={s.vehicle.cmSeparated} led={cm.led} state={cm.state}>
+              <button className="lever-btn" data-press="cm-lever" disabled={over || s.vehicle.cmSeparated} onClick={() => act(fireCmSeparation)} title={t('sw.actuate')}>
+                <Lever up={s.vehicle.cmSeparated} />
+              </button>
+            </Switch>
+          </>
+        ) : (
+          <>
+            <Switch name={'Drogue\nDeploy'} upLabel="Dpy" downLabel="—" up={ds?.drogueT != null} led={drogue.led} state={drogue.state}>
+              <button className="lever-btn" data-press="drogue-lever" disabled={over || ds?.drogueT != null} onClick={() => act(fireDrogueDeploy)} title={t('sw.drogueTitle')}>
+                <Lever up={ds?.drogueT != null} />
+              </button>
+            </Switch>
+            <Switch name={'Main\nDeploy'} upLabel="Dpy" downLabel="—" up={ds?.mainT != null} led={mainDpl.led} state={mainDpl.state}>
+              <button className="lever-btn" data-press="main-lever" disabled={over || ds?.mainT != null} onClick={() => act(fireMainDeploy)} title={t('sw.mainTitle')}>
+                <Lever up={ds?.mainT != null} />
+              </button>
+            </Switch>
+            <Switch name={'Riser Cut /\nUpright\nDeploy'} upLabel="Cut" downLabel="—" up={bagsOn} led={riser.led} state={riser.state}>
+              <button className="lever-btn" data-press="riser-lever" disabled={over || bagsOn} onClick={() => act(fireRiserCut)} title={t('sw.riserTitle')}>
+                <Lever up={bagsOn} />
+              </button>
+            </Switch>
+          </>
+        )}
       </Plate>
       <Plate id="F3" title={t('sw.F3')}>
         <Switch name="Crew Auto" upLabel="Auto" downLabel="Man" up={sw.autoCrew} led={sw.autoCrew ? 'active' : 'off'}>

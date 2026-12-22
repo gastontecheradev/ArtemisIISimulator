@@ -1,4 +1,18 @@
-import { Draft, advance, endBurn, executeManeuver, logTo, lvlhOf, produce, separateCm, separateIcps, setManeuver } from './advance';
+import {
+  Draft,
+  advance,
+  backupDrogueDeploy,
+  backupMainDeploy,
+  backupRiserCut,
+  endBurn,
+  executeManeuver,
+  logTo,
+  lvlhOf,
+  produce,
+  separateCm,
+  separateIcps,
+  setManeuver,
+} from './advance';
 import { toFrame } from './attitude';
 import { dvMagnitude } from './burns';
 import { BURN_LEAD_TIME, WARP_LEVELS } from './constants';
@@ -150,6 +164,21 @@ function firePyro(s: SimState, done: boolean, separate: (d: Draft) => void): Sim
 export const fireIcpsSeparation = (s: SimState): SimState => firePyro(s, s.vehicle.icpsSeparated, separateIcps);
 
 export const fireCmSeparation = (s: SimState): SimState => firePyro(s, s.vehicle.cmSeparated, separateCm);
+
+/**
+ * Backup switches of the descent (Drogue Deploy, Main Deploy, Riser Cut / Upright Deploy, D6): like the
+ * separations they only act with the pyro master arm up; out of their moment they log why they did
+ * nothing (advance.ts, backup…).
+ */
+function fireBackup(s: SimState, act: (d: Draft) => void): SimState {
+  if (s.outcome) return s;
+  if (!s.switches.pyroArm) return produce(s, (d) => logTo(d, 'INFO', tr('cmd.pyroSafeBackup')));
+  return produce(s, act);
+}
+
+export const fireDrogueDeploy = (s: SimState): SimState => fireBackup(s, backupDrogueDeploy);
+export const fireMainDeploy = (s: SimState): SimState => fireBackup(s, backupMainDeploy);
+export const fireRiserCut = (s: SimState): SimState => fireBackup(s, backupRiserCut);
 
 // --- Procs ---
 

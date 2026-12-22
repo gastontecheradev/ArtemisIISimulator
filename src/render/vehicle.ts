@@ -146,10 +146,17 @@ const DEBRIS_PART: Readonly<Record<string, PartId>> = {
 /** The CubeSats are 12U boxes: 0.37 × 0.24 × 0.22 m [SLS]. */
 const CUBESAT_SIZE = { x: 0.366, y: 0.239, z: 0.224 };
 const isCubesat = (id: string): boolean => id.startsWith('CUBESAT');
+/**
+ * What the capsule releases in the descent (forward bay cover, drogues, mains): no model or icon yet
+ * (the parachutes are drawn in a later stage of the entry plan), so they are always drawn as a dot.
+ */
+const isDescentPart = (id: string): boolean => id === 'FBC' || id.startsWith('DROGUE') || id.startsWith('MAIN');
+export const debrisHasIcon = (kind: DebrisKind): boolean => kind !== 'FBC' && kind !== 'DROGUE' && kind !== 'MAIN';
 
-/** Length (m) of a jettisoned part, to scale it on screen. */
+/** Length (m) of a jettisoned part, to scale it on screen (0 for the descent's parts: a dot). */
 export const debrisLength = (id: string): number => {
   if (isCubesat(id)) return CUBESAT_SIZE.x;
+  if (isDescentPart(id)) return 0;
   const e = EXTENT[DEBRIS_PART[id] ?? 'SM'];
   return e.x1 - e.x0;
 };
@@ -1207,6 +1214,10 @@ export function createDebrisModels(colors: VehicleColors, anisotropy = 1): Debri
   return {
     get(id) {
       let g = cache.get(id);
+      if (!g && isDescentPart(id)) {
+        g = new THREE.Group();
+        cache.set(id, g);
+      }
       if (!g && isCubesat(id)) {
         g = new THREE.Group();
         g.add(new THREE.Mesh(kit.track(new THREE.BoxGeometry(CUBESAT_SIZE.x, CUBESAT_SIZE.y, CUBESAT_SIZE.z)), kit.mats.metal));
@@ -1372,7 +1383,7 @@ export function vehicleIconSvg(cfg: VehicleConfig, running: readonly EngineId[])
 }
 
 /** Piece that represents each type of jettisoned part. */
-const DEBRIS_KIND_PART: Readonly<Record<Exclude<DebrisKind, 'CUBESAT'>, PartId>> = {
+const DEBRIS_KIND_PART: Readonly<Record<Exclude<DebrisKind, 'CUBESAT' | 'FBC' | 'DROGUE' | 'MAIN'>, PartId>> = {
   SRB: 'SRB_L',
   LAS: 'LAS',
   FAIRING: 'FAIRING',
@@ -1393,10 +1404,14 @@ const DEBRIS_PARENT: Readonly<Record<DebrisKind, readonly PartId[]>> = {
   ICPS: ['CM', 'SM', 'ICPS'],
   SM: ['CM', 'SM'],
   CUBESAT: ['ICPS'],
+  FBC: ['CM'],
+  DROGUE: ['CM'],
+  MAIN: ['CM'],
 };
 
 /** 2D icon of a jettisoned part, centered on its own center (like its 3D model). */
 export function debrisIconSvg(kind: DebrisKind): string {
+  if (kind === 'FBC' || kind === 'DROGUE' || kind === 'MAIN') return '';
   const scale = pxPerMeter(lengthOf(DEBRIS_PARENT[kind]));
   if (kind === 'CUBESAT') {
     const { x, y } = CUBESAT_SIZE;

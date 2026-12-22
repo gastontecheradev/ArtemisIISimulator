@@ -2,12 +2,14 @@ import { airVelocity } from './atmosphere';
 import { Ephemeris, createKeplerEphemeris } from './bodies';
 import { DeltaV, ZERO_DV } from './burns';
 import { CommsStatus, commsStatus } from './comms';
+import { DescentState } from './descent';
 import { EARTH_ROTATION_IN_PLANE, LAUNCH_SITE_HEIGHT, R_EARTH } from './constants';
 import { tr } from './i18n';
 import { ShipState } from './integrator';
 import { Vec3, add, distance, vec3 } from './math/vec3';
 import { COUNT_START } from './mission/countdown';
 import { BankRamp, EntryGuidance, INITIAL_GUIDANCE } from './mission/entryGuidance';
+import type { EntryForecast } from './mission/entryForecast';
 import { MissionParams } from './mission/params';
 import { Phase } from './mission/phases';
 import { EventId } from './mission/timeline';
@@ -47,7 +49,7 @@ export interface TrailPoint {
 }
 
 export type ManeuverId = 'E7' | 'E8' | 'E9' | 'E10' | 'E12' | 'MAN';
-export type ProcedureId = 'LAUNCH' | 'SEP_ICPS' | ManeuverId | 'SEP_CM';
+export type ProcedureId = 'LAUNCH' | 'SEP_ICPS' | ManeuverId | 'SEP_CM' | 'ENTRY';
 export type ManeuverStatus = 'pending' | 'committed' | 'burning' | 'done' | 'missed';
 
 export interface Maneuver {
@@ -184,6 +186,12 @@ export type OutcomeKind =
   | 'entry-no-sep'
   | 'reentry-early'
   | 'crash'
+  /** The capsule touched land (the mask along the ground track): Orion only lands on water. */
+  | 'land'
+  /** It reached the water faster than its limit (splashLimit in descent.ts), with no parachute broken. */
+  | 'splash-fast'
+  /** It reached the water too fast after one or more parachutes broke. */
+  | 'chutes-broken'
   | 'moon-impact'
   | 'lost';
 
@@ -224,7 +232,7 @@ export interface MissionRecord {
      */
     readonly miss18: number;
   } | null;
-  /** Drogue deploy altitude reached: for now the end of the physics. */
+  /** Drogue deploy (the mortars, ~1 s after the forward bay cover jettison). */
   readonly drogue: {
     readonly t: number;
     /** Ground distance to the aim point of the drogues and to the landing target (km). */
@@ -232,6 +240,19 @@ export interface MissionRecord {
     readonly targetMiss: number;
     /** Speed relative to the air (km/s). */
     readonly speed: number;
+  } | null;
+  /** Drogue cut and main deploy: when, speed relative to the air (km/s) and altitude (km). */
+  readonly mains: { readonly t: number; readonly speed: number; readonly altitude: number } | null;
+  /** Contact with the water (E15) or the ground. */
+  readonly splash: {
+    readonly t: number;
+    /** Speed relative to the air, which is the water's (km/s). */
+    readonly speed: number;
+    /** Ground distance to the landing target (km). */
+    readonly targetMiss: number;
+    /** Mass at contact, with the mains still attached (kg). */
+    readonly mass: number;
+    readonly water: boolean;
   } | null;
 }
 
@@ -261,7 +282,7 @@ export interface EntryState {
   readonly blackoutEnd: number | null;
 }
 
-export type DebrisKind = 'SRB' | 'LAS' | 'FAIRING' | 'CORE' | 'ICPS' | 'SM' | 'CUBESAT';
+export type DebrisKind = 'SRB' | 'LAS' | 'FAIRING' | 'CORE' | 'ICPS' | 'SM' | 'CUBESAT' | 'FBC' | 'DROGUE' | 'MAIN';
 
 /** Part jettisoned from the spacecraft: follows its own trajectory (gravity and drag). */
 export interface Debris {
@@ -322,6 +343,10 @@ export interface SimState {
   readonly record: MissionRecord;
   /** The capsule's entry (null before E13). */
   readonly entry: EntryState | null;
+  /** The descent under parachutes and afloat (null before the forward bay cover mortars). */
+  readonly descent: DescentState | null;
+  /** Forecast of the return for the panel, the map and the alarms (derived; null before E13 and afloat). */
+  readonly entryForecast: EntryForecast | null;
   readonly outcome: Outcome | null;
   /** Without prediction, alarms or jettisoned parts: for scripts and tests. */
   readonly headless: boolean;
@@ -464,8 +489,12 @@ export function createInitialState(params: MissionParams, opts: InitOptions = {}
       maxQ: null,
       cmRaise: null,
       drogue: null,
+      mains: null,
+      splash: null,
     },
     entry: null,
+    descent: null,
+    entryForecast: null,
     outcome: null,
     headless: opts.headless ?? false,
     stopAtEi: opts.stopAtEi ?? false,

@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { cruiseSense, runningEngines } from '../sim/advance';
 import { sunDirection } from '../sim/bodies';
 import { EARTH_ROTATION_IN_PLANE, MOON_SOI, R_EARTH, R_MOON } from '../sim/constants';
-import { getLocale } from '../sim/i18n';
+import { formatMet } from '../sim/format';
+import { getLocale, tr } from '../sim/i18n';
 import { Vec3, ZERO, add, angleBetween, cross, dot, length, normalize, rotateAbout, rotateZ, scale, sub } from '../sim/math/vec3';
 import nominalRaw from '../sim/mission/nominal-path.json';
+import { landingTargetAngle } from '../sim/mission/entryForecast';
+import { groundPoint } from '../sim/mission/entryGuidance';
 import { MissionParams } from '../sim/mission/params';
 import { timeline } from '../sim/mission/timeline';
-import { Prediction } from '../sim/propagate';
 import { Marker, SimState, TrailPoint, ephemerisOf } from '../sim/state';
 import { VehicleConfig } from '../sim/vehicle';
 import { createAtmosphere } from './atmosphere';
@@ -41,6 +43,25 @@ export const AUTO_PAD_UNTIL = 30;
 const PAD_BLEND_S = 2.5;
 
 /** The camera a 3D view actually uses at time `t` with the chosen mode. */
+
+/**
+ * Landing target and predicted splashdown point for the map's HTML layer (from the CM/SM separation):
+ * Earth-fixed points on the ground track, placed where they are now. The predicted one goes away
+ * when the real E15 marker exists.
+ */
+function landingMarks(s: SimState, earthR: Vec3): { target: { r: Vec3; title: string } | null; predicted: { r: Vec3; title: string } | null } {
+  const at = (angle: number): Vec3 => add(earthR, scale(groundPoint(angle, s.t), R_EARTH));
+  const target = landingTargetAngle(s);
+  const f = s.entryForecast;
+  const real = s.markers.some((m) => m.eventId === 'E15');
+  return {
+    target: target === null ? null : { r: at(target), title: tr('mark.target') },
+    predicted:
+      !real && f?.splashAngle != null
+        ? { r: at(f.splashAngle), title: tr('mark.predSplash', { met: f.splashT !== null ? formatMet(f.splashT) : '---' }) }
+        : null,
+  };
+}
 export function effectiveCameraMode(mode: CameraMode, t: number): FixedMode {
   if (mode !== 'auto') return mode;
   return t < AUTO_PAD_UNTIL ? 'pad' : 'ship';
@@ -468,7 +489,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   let lastTrailKey = '';
   let lastWakeTrail: TrailPoint[] | null = null;
   let lastWakeKey = '';
-  let lastPrediction: Prediction | null | undefined;
+  let lastPrediction: unknown;
   let lastPredictionKey = '';
   let lastNominalKey = '';
   let lastIconKey = '';
@@ -737,10 +758,13 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       }
     }
     // The 3D view only draws what has been flown: the remaining trajectory is left to the map and the inset.
+    // From the CM/SM separation the dashed line is the return's forecast (the entry guidance's
+    // predictor and the fall under parachutes); the gravity-only prediction has no lift or guidance.
+    const predicted = s.entryForecast ?? s.prediction;
     const predictionKey = `${viewKey}|${Math.floor(frameCount / 10)}|${s.t}`;
-    if (!is3d && (s.prediction !== lastPrediction || predictionKey !== lastPredictionKey)) {
-      trails.setPredicted(s.prediction ? s.prediction.points : [], tip, frame);
-      lastPrediction = s.prediction;
+    if (!is3d && (predicted !== lastPrediction || predictionKey !== lastPredictionKey)) {
+      trails.setPredicted(s.entryForecast ? s.entryForecast.path : s.prediction ? s.prediction.points : [], tip, frame);
+      lastPrediction = predicted;
       lastPredictionKey = predictionKey;
     }
     // The nominal plan is only drawn on the map and the inset, and only rebuilt if the origin changes.
@@ -860,6 +884,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
               label: es ? 'LUNA EN EL SOBREVUELO' : 'MOON AT FLYBY',
             }
           : null,
+      landing: !is3d && s.vehicle.cmSeparated ? landingMarks(s, earth.r) : null,
     });
 
     // --- Drawing: star background and, on top, the scene ---

@@ -971,6 +971,16 @@ button.du-action:hover:not(.lit) {
   gap: 8px;
 }
 
+/* Long names (the descent backups, as on Orion's pyro placard) on several short lines. */
+.sw-label.multi {
+  align-items: flex-start;
+}
+.sw-name {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 10px;
+}
 /* Switch: name above, position labels above and below the lever (On/Off, Arm/Safe), as on Orion's panels. */
 .sw {
   display: flex;
@@ -1663,6 +1673,15 @@ button.du-action:hover:not(.lit) {
   font-size: 11px;
   color: color-mix(in srgb, var(--c-label) 65%, black);
 }
+/* Figures of the return: the ruled list of the start screen. */
+.end-banner-body .end-stats {
+  margin: -4px 0 14px;
+  font-size: 11.5px;
+  text-align: left;
+}
+.end-stat {
+  display: contents;
+}
 .end-banner .end-actions {
   justify-content: center;
   font-family: var(--font-sans);
@@ -1873,6 +1892,41 @@ button.du-action:hover:not(.lit) {
   color: var(--c-status);
 }
 
+/* ---------- Flt.Entry (same structure as Flt.Count) ---------- */
+.ent-bank-now {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.ent-bank .cmd {
+  font-size: 13px;
+}
+.ent-data {
+  grid-template-rows: repeat(6, auto);
+}
+.ent-data .unit {
+  color: var(--c-label-dim);
+  font-size: 10px;
+}
+/* Steps: tick, trigger, name and the MET (done) or the time to go. */
+.ent-row {
+  grid-template-columns: 12px minmax(52px, auto) minmax(0, 1fr) auto;
+}
+/* PFD in the entry: the bank as the main reading, the command in magenta beside it. */
+.entry-block .eb-bank {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.entry-block .eb-now {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.entry-block .eb-bank .cmd {
+  font-size: 14px;
+}
+
 /* ---------- Status bar: next event ---------- */
 .st-value.cmd {
   color: var(--c-command-hi);
@@ -1910,6 +1964,24 @@ button.du-action:hover:not(.lit) {
 }
 .body-dot.moon {
   background: color-mix(in srgb, var(--c-body-moon) 70%, white);
+}
+/* Return: the landing target (a magenta ring with a cross, the color of objectives) and the
+   predicted splashdown (a hollow E15 marker with a dashed border, until the real one exists). */
+.landing-target {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--c-command-hi);
+  border-radius: 50%;
+  background:
+    linear-gradient(var(--c-command-hi), var(--c-command-hi)) center / 1.5px 100% no-repeat,
+    linear-gradient(var(--c-command-hi), var(--c-command-hi)) center / 100% 1.5px no-repeat;
+  pointer-events: auto;
+  cursor: help;
+}
+.event-marker.predicted {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.85;
 }
 /* Inertial map: where the Moon will be at the nominal flyby. */
 .moon-ghost {

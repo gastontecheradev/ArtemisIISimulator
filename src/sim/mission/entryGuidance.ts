@@ -82,7 +82,12 @@ export interface EntryPrediction {
   readonly g: readonly number[];
   /** The predicted trajectory climbs back above entry interface. */
   readonly skip: boolean;
+  /** MET where the prediction ends: the drogue altitude or, if it never gets there, the prediction's limit. */
+  readonly tEnd: number;
 }
+
+/** Called at every step of the predictor with the MET and the state relative to Earth's center (km, km/s). */
+export type PredictionStep = (t: number, rRel: Vec3, vRel: Vec3) => void;
 
 /** Fixed step of the predictor (s): the same as the guidance cycle, so its loads line up with the flown ones. */
 const PREDICT_STEP = ENTRY_GUIDANCE_CYCLE;
@@ -122,7 +127,11 @@ const axpy = (y: Y, h: number, d: Y): Y => [y[0] + h * d[0], y[1] + h * d[1], y[
  * magnitude profile (only its vertical component of lift: the reversals average the lateral part
  * out) down to the drogue altitude, and measures the range error to the aim point (a ground angle).
  * With `initialRoll` (a bank, rad), the bank stays there until the vertical speed rises above the
- * initial-roll threshold, as the guidance flies it.
+ * initial-roll threshold, as the guidance flies it. With `gridT0` (the MET of the first guidance
+ * cycle), the first step is shortened so the steps fall on the guidance's cycles: the end of the
+ * initial roll is checked once per step, as the guidance checks it once per cycle, and a
+ * prediction started between two cycles would otherwise end the roll up to a step apart (at the
+ * bottom of the pull-up that is ~100 km of range).
  */
 export function predictEntry(
   rRel: Vec3,
@@ -132,6 +141,8 @@ export function predictEntry(
   profile: BankProfile,
   aim: number,
   initialRoll: number | null = null,
+  onStep?: PredictionStep,
+  gridT0: number | null = null,
 ): EntryPrediction {
   let rolling = initialRoll !== null;
   const rollBank = initialRoll ?? 0;
@@ -145,7 +156,8 @@ export function predictEntry(
   let below = alt < EI_ALTITUDE;
   let skip = false;
   const g: number[] = [];
-  const h = PREDICT_STEP;
+  const offGrid = gridT0 === null ? 0 : PREDICT_STEP - ((((t0 - gridT0) % PREDICT_STEP) + PREDICT_STEP) % PREDICT_STEP);
+  let h = offGrid > 1e-6 && offGrid < PREDICT_STEP - 1e-6 ? offGrid : PREDICT_STEP;
   while (t - t0 < PREDICT_MAX) {
     if (rolling) {
       const rn = Math.hypot(y[0], y[1], y[2]);
@@ -159,13 +171,14 @@ export function predictEntry(
     t += h;
     g.push(k1.gx);
     const r = { x: next[0], y: next[1], z: next[2] };
+    if (onStep) onStep(t, r, { x: next[3], y: next[4], z: next[5] });
     const newAngle = groundAngle(r, t);
     const dAngle = wrapAngle(newAngle - angle);
     const newAlt = length(r) - R_EARTH;
     if (newAlt <= DROGUE_DEPLOY_ALTITUDE) {
       const u = (alt - DROGUE_DEPLOY_ALTITUDE) / Math.max(1e-9, alt - newAlt);
       toGo -= u * dAngle;
-      return { miss: -toGo * R_EARTH, g, skip };
+      return { miss: -toGo * R_EARTH, g, skip, tEnd: t - (1 - u) * h };
     }
     if (newAlt > EI_ALTITUDE && below && newAlt > alt) skip = true;
     if (newAlt < EI_ALTITUDE) below = true;
@@ -173,8 +186,9 @@ export function predictEntry(
     angle = newAngle;
     alt = newAlt;
     y = next;
+    h = PREDICT_STEP;
   }
-  return { miss: -toGo * R_EARTH, g, skip: true };
+  return { miss: -toGo * R_EARTH, g, skip: true, tEnd: t };
 }
 
 export interface BankSolution {

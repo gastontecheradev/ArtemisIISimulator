@@ -48,14 +48,24 @@ export interface MissionParams {
      * tuning from the nominal EI; until then the guidance aims 3,148 km past the actual EI.
      */
     readonly landingTarget?: { readonly angleDeg: number };
-    /** Controls of the full nominal flight to the drogue altitude (informative). */
+    /** Controls of the full nominal flight to the final shutdown (informative). */
     readonly cmRaiseDuration?: number;
+    /** Drogue deploy: MET, distance to the landing target (km) and speed relative to the air (m/s). */
     readonly drogueMet?: number;
-    /** Distance from the drogue point to the landing target (km). */
     readonly drogueTargetMiss?: number;
+    readonly drogueSpeed?: number;
     readonly peakG?: number;
     readonly blackoutStart?: number;
     readonly blackoutEnd?: number;
+    /** Drogue cut and main deploy (5,400 ft): MET and speed relative to the air (m/s). */
+    readonly mainsMet?: number;
+    readonly mainsSpeed?: number;
+    /** Splashdown (E15): MET, speed (m/s), distance to the landing target (km), mass with the mains and after the riser cut (kg). */
+    readonly splashdownMet?: number;
+    readonly splashdownSpeed?: number;
+    readonly splashdownTargetMiss?: number;
+    readonly splashdownMass?: number;
+    readonly floatMass?: number;
   };
 }
 

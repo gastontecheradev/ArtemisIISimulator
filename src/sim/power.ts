@@ -25,8 +25,10 @@ export interface PowerInput {
    * After E13, the capsule's entry aerodynamics (drag and lift at trim, sim/entry.ts) instead of
    * `dragArea`, with this bank angle (rad) as a function of time. With `heat` (from EI on), the
    * heat flux at the stagnation point is integrated as one more state component, after the tanks.
+   * With `chutes` (from the drogue deploy on), the capsule hangs from its parachutes: their drag area
+   * (m², a function of time) adds to the capsule's drag and the capsule's own lift is dropped.
    */
-  readonly entry?: { readonly bank: (t: number) => number; readonly heat: boolean };
+  readonly entry?: { readonly bank: (t: number) => number; readonly heat: boolean; readonly chutes?: (t: number) => number };
 }
 
 export interface Forces {
@@ -87,6 +89,12 @@ export function forces(input: PowerInput, t: number, r: Vec3, v: Vec3, prop: rea
     liftAccel = e.lift;
     gx = e.gx;
     heatFlux = e.heatFlux;
+    if (input.entry.chutes) {
+      // The whole aerodynamic force pulls along the risers, against the air-relative velocity.
+      dragAccel += (q * input.entry.chutes(t)) / mass;
+      liftAccel = 0;
+      gx = dragAccel / G0;
+    }
     if (input.entry.heat) dprop[TANK_COUNT] = heatFlux;
   } else if (rho > 0) {
     const vAir = length(sub(v, airVelocity(r, earth))) * 1000; // m/s

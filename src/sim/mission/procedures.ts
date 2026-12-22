@@ -14,6 +14,7 @@ import { PropSystem } from '../propulsion';
 import { ManeuverId, ProcedureId, SimState, ephemerisOf } from '../state';
 import { ASCENT_SEQUENCE } from './ascent';
 import { COUNTDOWN } from './countdown';
+import { EntryStepId, entryStepTrigger, entrySteps } from './entryForecast';
 import { phaseIndex } from './phases';
 
 /** Maneuver titles in the current language (read on every access). */
@@ -48,7 +49,7 @@ export interface ProcedureView {
   readonly steps: readonly ProcStep[];
 }
 
-export const PROCEDURE_ORDER: readonly ProcedureId[] = ['LAUNCH', 'SEP_ICPS', 'E7', 'E8', 'E9', 'E10', 'E12', 'SEP_CM', 'MAN'];
+export const PROCEDURE_ORDER: readonly ProcedureId[] = ['LAUNCH', 'SEP_ICPS', 'E7', 'E8', 'E9', 'E10', 'E12', 'SEP_CM', 'ENTRY', 'MAN'];
 
 const CODE: Readonly<Record<ProcedureId, string>> = {
   LAUNCH: 'E1 LAUNCH',
@@ -59,11 +60,13 @@ const CODE: Readonly<Record<ProcedureId, string>> = {
   E10: 'E10 OTC',
   E12: 'E12 RTC',
   SEP_CM: 'E13 CM/SM SEP',
+  ENTRY: 'E14 ENTRY',
   MAN: 'MANUAL',
 };
 
 /** true if the procedure is a burn (it has a maneuver with its Δv). */
-export const isManeuverId = (id: ProcedureId): id is ManeuverId => id !== 'LAUNCH' && id !== 'SEP_ICPS' && id !== 'SEP_CM';
+export const isManeuverId = (id: ProcedureId): id is ManeuverId =>
+  id !== 'LAUNCH' && id !== 'SEP_ICPS' && id !== 'SEP_CM' && id !== 'ENTRY';
 
 /**
  * Terminal count and ascent: read-only, all automatic. Its steps are the main milestones of the
@@ -87,6 +90,23 @@ function launchSteps(s: SimState): ProcStep[] {
     at(S.meco, 'meco', tr('cd.MECO'), s.t >= S.meco || s.vehicle.coreSeparated),
     at(S.coreSeparation, 'core', tr('cd.CORE'), s.vehicle.coreSeparated),
   ];
+}
+
+/** Steps of the return shown in the ENTRY procedure (the Flt.Entry page lists all of them). */
+const ENTRY_PROC_STEPS: readonly EntryStepId[] = ['RAISE', 'EI', 'BLACKOUT', 'AOS', 'DROGUE', 'MAINS', 'SPLASH', 'BAGS_FULL', 'RCS', 'OFF'];
+
+/**
+ * Entry, descent and splashdown: read-only, all automatic, like LAUNCH. Its steps are the main ones
+ * of the return, each with its trigger, done by the vehicle state.
+ */
+function entryProcSteps(s: SimState): ProcStep[] {
+  const steps = entrySteps(s);
+  return ENTRY_PROC_STEPS.map((id) => ({
+    key: id,
+    text: `${entryStepTrigger(id)}  ${tr(`ent.${id}`)}`,
+    kind: 'AUTO',
+    done: steps.find((x) => x.id === id)?.done ?? false,
+  }));
 }
 
 function maneuverSteps(s: SimState, id: ManeuverId): ProcStep[] {
@@ -121,6 +141,9 @@ function maneuverSteps(s: SimState, id: ManeuverId): ProcStep[] {
 export function procedureView(s: SimState, id: ProcedureId): ProcedureView {
   if (id === 'LAUNCH') {
     return { id, code: CODE[id], title: tr('proc.launch.title'), optional: false, steps: launchSteps(s) };
+  }
+  if (id === 'ENTRY') {
+    return { id, code: CODE[id], title: tr('proc.entry.title'), optional: false, steps: entryProcSteps(s) };
   }
   if (id === 'SEP_ICPS') {
     const sep = s.vehicle.icpsSeparated;
@@ -170,6 +193,8 @@ export function procedureComplete(s: SimState, id: ProcedureId): boolean {
       return s.vehicle.icpsSeparated && s.t >= MET_E6_PROX_OPS_END;
     case 'SEP_CM':
       return s.vehicle.cmSeparated;
+    case 'ENTRY':
+      return s.outcome !== null;
     case 'E10':
       return phaseIndex(s.phase) >= phaseIndex('SOBREVUELO');
     case 'E12':

@@ -13,6 +13,7 @@
     "tune": "tsx scripts/tune-free-return.ts",
     "path": "tsx scripts/nominal-path.ts",
     "entry": "tsx scripts/nominal-entry.ts",
+    "track-water": "tsx scripts/extract-track-water.ts",
     "palette": "tsx scripts/extract-palette.ts",
     "images": "tsx scripts/optimize-images.ts"
   },

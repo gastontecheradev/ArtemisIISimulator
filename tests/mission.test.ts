@@ -353,7 +353,7 @@ describe('H6 · fase en órbita terrestre', () => {
 describe('H7 · retorno libre', () => {
   const s = fly(P);
 
-  it('la misión completa corre sola desde la plataforma hasta la altura de los paracaídas de frenado', () => {
+  it('la misión completa corre sola desde la plataforma hasta el apagado final después del amerizaje', () => {
     expect(s.outcome?.kind).toBe('success');
     expect(s.record.perilune!.altitude).toBeCloseTo(FLYBY_ALTITUDE_TARGET, 0);
     expect(s.record.ei!.fpaDeg).toBeGreaterThan(ENTRY_CORRIDOR.min);
@@ -376,6 +376,8 @@ describe('H7 · retorno libre', () => {
     expect(s.record.ei!.t).toBeCloseTo(P.nominal.eiMet, 0);
     expect(s.record.insertion!.speed).toBeCloseTo(P.nominal.insertionSpeed, 6);
     expect(s.record.drogue!.t).toBeCloseTo(P.nominal.drogueMet!, 0);
+    expect(s.record.splash!.t).toBeCloseTo(P.nominal.splashdownMet!, 0);
+    expect(s.record.splash!.speed * 1000).toBeCloseTo(P.nominal.splashdownSpeed!, 3);
     expect(s.record.cmRaise!.duration).toBeCloseTo(P.nominal.cmRaiseDuration!, 3);
     expect(s.entry!.gMax).toBeCloseTo(P.nominal.peakG!, 3);
   });
@@ -440,6 +442,8 @@ describe('H7 · retorno libre', () => {
     expect(f.record.ei!.fpaDeg).toBeCloseTo(s.record.ei!.fpaDeg, 1);
     expect(f.record.drogue!.aimMiss).toBeLessThan(10);
     expect(f.record.drogue!.t).toBeCloseTo(s.record.drogue!.t, -1);
+    expect(f.record.splash!.targetMiss).toBeLessThan(10);
+    expect(f.record.splash!.t).toBeCloseTo(s.record.splash!.t, -1);
   });
 });
 

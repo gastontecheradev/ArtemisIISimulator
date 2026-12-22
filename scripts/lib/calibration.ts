@@ -314,7 +314,8 @@ export function withNominalEntry(base: MissionParams): { params: MissionParams; 
   const s = fly(withTarget);
   const e = s.entry;
   if (!s.record.perilune || !s.record.ei || !s.record.insertion || !e) throw new Error('La misión nominal no llega a la interfaz de entrada.');
-  if (s.outcome?.kind !== 'success' || !s.record.drogue) throw new Error(`La entrada nominal no llega a los de frenado: ${s.outcome?.kind}`);
+  const { drogue, mains, splash } = s.record;
+  if (s.outcome?.kind !== 'success' || !drogue || !mains || !splash) throw new Error(`La entrada nominal no llega al apagado final después del amerizaje: ${s.outcome?.kind}`);
   const params: MissionParams = {
     ...withTarget,
     nominal: {
@@ -327,11 +328,19 @@ export function withNominalEntry(base: MissionParams): { params: MissionParams; 
       eiSpeed: s.record.ei.speed,
       landingTarget: withTarget.nominal.landingTarget,
       cmRaiseDuration: s.record.cmRaise?.duration ?? 0,
-      drogueMet: s.record.drogue.t,
-      drogueTargetMiss: s.record.drogue.targetMiss,
+      drogueMet: drogue.t,
+      drogueTargetMiss: drogue.targetMiss,
+      drogueSpeed: drogue.speed * 1000,
       peakG: e.gMax,
       ...(e.blackoutStart !== null ? { blackoutStart: e.blackoutStart } : {}),
       ...(e.blackoutEnd !== null ? { blackoutEnd: e.blackoutEnd } : {}),
+      mainsMet: mains.t,
+      mainsSpeed: mains.speed * 1000,
+      splashdownMet: splash.t,
+      splashdownSpeed: splash.speed * 1000,
+      splashdownTargetMiss: splash.targetMiss,
+      splashdownMass: splash.mass,
+      floatMass: totalMass(s.vehicle, s.propulsion.prop),
     },
   };
   return { params, state: s };

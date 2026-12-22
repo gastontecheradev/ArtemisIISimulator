@@ -29,6 +29,26 @@
  *   20240000024): PredGuid phases and thresholds, bank rates, landing requirement.
  * - [STD3001] NASA‑STD‑3001 vol. 2 rev. D (2023), table 6.5‑1, requirement [V2 6064]: sustained
  *   X-axis (chest-to-back) acceleration limits, seated.
+ * - [PK]  NASA, "Artemis II Press Kit" (nasa.gov/artemis-ii-press-kit/): the plan before the flight
+ *   (crew module uprighting bags, RCS safing and final shutdown after splashdown).
+ * - [CPF] NASA, "Orion's Parachute System" fact sheet, 2017 (orion_parachutes.pdf): parachute
+ *   counts, lines and their strength, splashdown speed.
+ * - [RAY17] E. S. Ray, "Test Vehicle Forebody Wake Effects on CPAS Parachutes", NTRS 20170004357:
+ *   drag areas of each reefing stage behind the capsule (read from its figures 13 and 17).
+ * - [RR13] L. M. Romero and E. S. Ray, "Application of Statistically Derived CPAS Parachute
+ *   Parameters", 2013, NTRS 20130011421: fill time = n·Do/V.
+ * - [TEX19] B. P. Anderson, J. Daum and S. Tawdros, "Textile Material Lessons Learned … CPAS",
+ *   2019, NTRS 20190026519: parachute masses and lengths.
+ * - [FBC15] Y. Ali et al., "Forward Bay Cover Separation Modeling and Testing for the Orion
+ *   Multi-Purpose Crew Vehicle", NTRS 20150003013: FBC jettison sequence.
+ * - [CPAS09] D. Lichodziejewski et al., "Development and Testing of the Orion CEV Parachute Assembly
+ *   System (CPAS)", 2009, NTRS 20090015952: 28° hang angle under the mains.
+ * - [ROD11] AIAA paper on measuring the rate of descent of the CPAS mains, 2011, NTRS 20110011560:
+ *   the CPAS requirement of less than 33 ft/s at sea level under two mains, should one fail.
+ * - [CPAS26] J. S. Daum, "Artemis II Descent and Landing: A Preliminary Performance Assessment of
+ *   the Orion Parachute System", AIAA 2026, NTRS 20260003320: what the parachutes did in the flight.
+ * - [A1D26] NASA, "Artemis I Flight Day 26: Orion Crew Module Separation from Service Module
+ *   Complete", blog, 2022-12-11: the uprighting bags inflate regardless and upright in < 4 min.
  */
 
 // --- Physics ---
@@ -110,6 +130,8 @@ export const FT_TO_KM = 0.3048 / 1000;
 export const MPH_TO_KMS = 0.44704 / 1000;
 export const NM_TO_KM = 1.852;
 export const MI_TO_KM = 1.609344;
+/** Pound-force to newtons (exact: 0.45359237 kg × 9.80665 m/s²). */
+export const LBF_TO_N = 4.4482216152605;
 
 // --- Launch pad ---
 /**
@@ -431,7 +453,10 @@ export const CM_RAISE_MAX_DURATION = 3 * CM_RAISE_NOMINAL_DURATION;
  * The landing target is the sub-point of the nominal EI plus this distance along the ground track.
  */
 export const EI_TO_SPLASHDOWN_RANGE = 1956 * MI_TO_KM; // km
-/** [SPL] Drogue deploy at 23,400 ft (7.132 km): for now the physics ends there (stage 3 adds the parachutes). */
+/**
+ * [SPL] Drogue deploy at 23,400 ft (7.132 km). The entry guidance predicts and aims to this altitude;
+ * the descent sequence fires the forward bay cover mortars so the drogues come out near it.
+ */
 export const DROGUE_DEPLOY_ALTITUDE = 23400 * FT_TO_KM; // km
 /**
  * [SPL] The drogues opened "0.8 miles" from the splashdown point. The guidance aims the drogue
@@ -509,6 +534,97 @@ export const G_CURVE_EMERGENCY: readonly (readonly [number, number])[] = [
  * model. It then starts ~30 s after EI, so it lasts ~6.5 min.
  */
 export const BLACKOUT_HEAT_FLUX = 11; // W/cm²
+
+// --- Descent under parachutes and splashdown (stage 3 of the entry plan) ---
+/**
+ * Forward bay cover (FBC) mortars: they fire when h + FBC_MORTAR_LEAD·ḣ falls through the drogue
+ * altitude, so that with the two delays below the drogues come out at ~23,400 ft as in the flight
+ * ([SPL]); the mortars then fire at ~24,500 ft, within 2 % of the "~24,000 ft" of [CPAS26]. The
+ * lead is the sum of the two delays: a linear prediction of the altitude when the drogues leave.
+ */
+export const FBC_JETTISON_DELAY = 1.4; // s, [FBC15]: FBC jettison 1.4 s after its parachutes' mortars
+/**
+ * From the FBC jettison to the drogue mortars (s). ASSUMPTION: [FBC15] says "shortly after FBC
+ * jettison"; the 4 s planned for Artemis I ([A1D26]) do not fit the flight's altitudes (decision 60).
+ */
+export const DROGUE_DEPLOY_DELAY = 1; // s
+export const FBC_MORTAR_LEAD = FBC_JETTISON_DELAY + DROGUE_DEPLOY_DELAY; // s
+/**
+ * Forward bay cover mass (kg). ASSUMPTION: from a search summary of a Lockheed Martin note that
+ * could not be read (plan §2). It leaves with its three parachutes.
+ */
+export const FBC_MASS = 450;
+/** [TEX19] Maximum masses (kg): FBC parachute 8.5 lbm, drogue 64 lbm, main with its pilot ~269 lbm. */
+export const FBCP_MASS = 3.9;
+/**
+ * [SPL] Drogue release and main deploy at 5,400 ft (1.646 km): the pilots come out as the drogues
+ * are cut and pull the mains.
+ */
+export const MAIN_DEPLOY_ALTITUDE = 5400 * FT_TO_KM; // km
+/**
+ * [FBC15] The forward bay cover can be released below 35,000 ft at the earliest (its contingency
+ * when the capsule tumbles faster than 20°/s). The backup switches of the descent (Drogue Deploy,
+ * Main Deploy) only act below it: above, the parachute sequence is not enabled (a reading of
+ * [FBC15] for the panel; the real enabling logic is not published).
+ */
+export const CPAS_ENABLE_ALTITUDE = 35000 * FT_TO_KM; // km
+/** [CPAS26] Reefing line cutters at 8 and 16 s, on the drogues and on the mains (two per stage). */
+export const REEF_CUTTERS = [8, 16] as const; // s from deploy
+/**
+ * The parachutes ([CPF], [RAY17], [TEX19]): how many, the drag area behind the capsule at each
+ * reefing stage (m² each; [RAY17] figures 13 and 17, three mains in a cluster), the time each stage
+ * takes to fill, the load the lines hold together and the mass.
+ * - Fill ramps (s): ASSUMPTION. The drag area grows linearly from the previous stage to the new one.
+ *   [RR13] gives fill time = n·Do/V, with n ~10–60 for the first stage of the mains: ~6 s or more at
+ *   ~55 m/s; for the drogues, ~1 s. The first ramp of the mains includes the pilot extraction and the
+ *   line stretch. [SPL] gives the times to the minute, which these seconds do not change.
+ * - Fully open main: 920 m², derived from [CPF]'s 17 mph (7.6 m/s) at sea level with the model's
+ *   mass at the water (10,007 kg with the mains; the model carries 150 kg of assumed RCS propellant
+ *   on top of [A2]'s capsule). [RAY17] gives ~855 m² (interpretation of its fractions): with
+ *   [ORG]'s 9,299 kg it also lands at 7.6 m/s. With one main fewer, 9.3 m/s (7.6·√1.5, plan §2).
+ * - Strength: [CPF], 24 lines of ≥ 5,000 lb on each drogue and 80 of ≥ 1,500 lb on each main (both
+ *   ~534 kN). A parachute whose load (q·CdS) exceeds it breaks (D6). ASSUMPTION: the lines share the
+ *   load evenly and there is no opening shock beyond the end of each fill ramp.
+ */
+export const CHUTES = {
+  DROGUE: { count: 2, stages: [10.5, 14.7, 23.2], ramps: [1, 1, 1], strength: 24 * 5000 * LBF_TO_N, mass: 29 },
+  MAIN: { count: 3, stages: [40, 162, 920], ramps: [6, 4, 6], strength: 80 * 1500 * LBF_TO_N, mass: 122 },
+} as const;
+/**
+ * Hang angle of the capsule's axis from the risers: ~7° under the drogues (measured in
+ * docs/reference/entry/drogue-parachute.jpg, ±20 %) and 28° under the mains ([CPAS09], the design
+ * value; docs/reference/entry/main-parachutes.jpg agrees).
+ */
+export const HANG_ANGLE_DROGUE = (7 * Math.PI) / 180;
+export const HANG_ANGLE_MAIN = (28 * Math.PI) / 180;
+/** [CPF] Splashdown at ≤ 20 mph (8.9 m/s): faster is a failure (D11). */
+export const SPLASH_MAX_SPEED = 20 * MPH_TO_KMS; // km/s
+/**
+ * [ROD11] With exactly two mains open (one lost), the limit is the CPAS design requirement of
+ * 33 ft/s (10.06 m/s) instead: [CPF] says the capsule lands safely with two. Choice of Gastón
+ * (session 62); with three mains the 20 mph of D11 stay.
+ */
+export const SPLASH_MAX_SPEED_TWO_MAINS = 33 * FT_TO_KM; // km/s
+/**
+ * After splashdown ([CPAS26]: the mains are cut when the water is detected; [PK]: five uprighting
+ * bags, the RCS safed 7 min after splashdown and the final shutdown at 15 min, where the simulation
+ * ends). ASSUMPTION: the bags start 1 min after the water and are full 2 min later ([A1D26] only
+ * says they inflate regardless and upright the capsule in less than 4 min).
+ */
+export const BAGS_START = 60; // s after splashdown
+export const BAGS_FULL = 180; // s after splashdown
+export const RCS_SAFE_AFTER_SPLASH = 7 * 60; // s
+export const SHUTDOWN_AFTER_SPLASH = 15 * 60; // s
+/**
+ * Inverse ballistic coefficients (Cd·A/m, m²/kg) of what the capsule releases. ASSUMPTIONS, orders
+ * of magnitude: the FBC with its three inflated parachutes (Cd 0.5 on their 2.13 m Do, also an
+ * assumption, ~5.3 m²) and ~2 m² of its own; a cut or broken drogue streaming at ~10 % of its open
+ * area; a cut main settling on the water at ~10 % of its open area. The pilots are not modeled apart:
+ * they ride on the mains, with ~1 % of their drag.
+ */
+export const FBC_BALLISTIC = (3 * 0.5 * Math.PI * 1.0668 ** 2 + 2) / (FBC_MASS + 3 * FBCP_MASS);
+export const DROGUE_BALLISTIC = (0.1 * 23.2) / 29;
+export const MAIN_BALLISTIC = (0.1 * 920) / 122;
 
 // --- Attitude (ASSUMPTIONS: I could not find Orion's real maneuver rates) ---
 /** Rate at which the autopilot reorients the spacecraft (rad/s). */

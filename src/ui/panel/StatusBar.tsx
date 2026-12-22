@@ -2,6 +2,7 @@ import { selectProcedure } from '../../sim/commands';
 import { formatDuration, formatMet } from '../../sim/format';
 import { tr } from '../../sim/i18n';
 import { COUNTDOWN, countdownStatus } from '../../sim/mission/countdown';
+import { nextEntryStep } from '../../sim/mission/entryForecast';
 import { displayPhaseLabel } from '../../sim/mission/phases';
 import { nextEvent } from '../../sim/mission/timeline';
 import { SimState } from '../../sim/state';
@@ -20,10 +21,18 @@ function nextMilestone(s: SimState): { label: string; t: number } | null {
   return m ? { label: tr(`cd.${m.id}`).toUpperCase(), t: m.met } : null;
 }
 
+/** Next step of the return (from the CM/SM separation on), with its name in capitals for the bar. */
+function nextReturnStep(s: SimState): { label: string; t: number } | null {
+  if (!s.vehicle.cmSeparated) return null;
+  const step = nextEntryStep(s);
+  return step && step.t !== null ? { label: tr(`ent.${step.id}`).toUpperCase(), t: step.t } : null;
+}
+
 /**
  * Status bar (a simulator element, not part of the real cockpit): MET, phase, COMM, simulation
  * speed, next event (during the terminal count, its next milestone: the negative MET already
- * counts down to liftoff) and the active alarms. The Master Alarm is on the flight control plate,
+ * counts down to liftoff; from the CM/SM separation, the next step of the entry and the descent)
+ * and the active alarms. The Master Alarm is on the flight control plate,
  * as on Orion's center panel.
  */
 export function StatusBar({ s }: { s: SimState }): JSX.Element {
@@ -31,7 +40,7 @@ export function StatusBar({ s }: { s: SimState }): JSX.Element {
   const comm = s.comms.los ? 'LOS' : s.comms.network;
   const run = s.outcome ? t('st.run.end') : s.clock.running ? t('st.run.run') : t('st.run.pause');
   const event = nextEvent(s);
-  const milestone = nextMilestone(s);
+  const milestone = nextMilestone(s) ?? nextReturnStep(s);
   const next = milestone ?? (event && { label: `${event.id} ${event.short}`, t: event.t });
   return (
     <header className="status" data-tour="status">
@@ -42,7 +51,7 @@ export function StatusBar({ s }: { s: SimState }): JSX.Element {
         </div>
         <div className="st-cell">
           <span className="st-label">{t('st.phase')}</span>
-          <span className="st-value">{displayPhaseLabel(s.t, s.phase)}</span>
+          <span className="st-value">{displayPhaseLabel(s.t, s.phase, s.descent)}</span>
         </div>
         <div className="st-cell">
           <span className="st-label">COMM</span>
@@ -59,7 +68,7 @@ export function StatusBar({ s }: { s: SimState }): JSX.Element {
             <span className="st-label">
               {t('st.next')} · {next.label}
             </span>
-            <span className="st-value cmd">T−{formatDuration(next.t - s.t)}</span>
+            <span className="st-value cmd">T−{formatDuration(Math.max(0, next.t - s.t))}</span>
           </div>
         )}
       </div>

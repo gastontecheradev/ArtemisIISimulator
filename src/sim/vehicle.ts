@@ -28,6 +28,8 @@ export interface VehicleConfig {
   readonly icpsSeparated: boolean;
   /** The crew module has already separated from the service module. */
   readonly cmSeparated: boolean;
+  /** Mass the crew module has released during the descent (kg): forward bay cover and parachutes. */
+  readonly cmShed: number;
 }
 
 export const CONFIG_AT_LIFTOFF: VehicleConfig = {
@@ -36,6 +38,7 @@ export const CONFIG_AT_LIFTOFF: VehicleConfig = {
   coreSeparated: false,
   icpsSeparated: false,
   cmSeparated: false,
+  cmShed: 0,
 };
 
 /** Tanks, in the order of the propellant vector carried by the integrator. */
@@ -75,7 +78,7 @@ export const MASS = {
   /** [A2] Service module 15,558 kg with 8,618 kg of usable propellant. */
   smDry: 15_558 - 8_618,
   esmProp: 8_618,
-  /** [A2] Crew module at launch (reaches the water with 9,299 kg). */
+  /** [A2] Crew module at launch ([ORG]: it reaches the water with 9,299 kg, the control of stage 3). */
   cm: 10_387,
   /** ASSUMPTION: capsule RCS propellant (not published). */
   cmProp: 150,
@@ -87,7 +90,7 @@ export const FULL_TANKS: PropLoad = [MASS.srbProp, MASS.coreProp, MASS.icpsProp,
 
 /** Mass of the attached parts, without propellant (kg). */
 export function dryMass(cfg: VehicleConfig): number {
-  let m = MASS.cm;
+  let m = MASS.cm - cfg.cmShed;
   if (!cfg.cmSeparated) m += MASS.smDry;
   if (!cfg.icpsSeparated) m += MASS.icpsDry + MASS.osa + CUBESAT_COUNT * MASS.cubesat + MASS.spacecraftAdapter;
   if (!cfg.coreSeparated) m += MASS.coreDry + MASS.lvsa;

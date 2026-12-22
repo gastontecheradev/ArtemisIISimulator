@@ -53,10 +53,24 @@ export function SysSum({ s }: { s: SimState }): JSX.Element {
     return <Cell key={name} label={label} value={`${formatNumber(kg, 0)} kg · ${formatNumber(pct, 0)}%`} cls={pct < 15 ? 'warn' : 'val'} />;
   };
   const sw = s.switches;
+  const blackout = s.comms.los && s.comms.cause === 'PLASMA';
+  // Parachute pyros after the CM/SM separation: open of each kind out of how many, and the risers and bags.
+  const ds = s.descent;
+  const chutes = (kind: 'DROGUE' | 'MAIN', out: number | null | undefined): { value: string; cls: string } => {
+    if (out == null) return { value: '—', cls: 'val' };
+    const list = ds?.chutes.filter((c) => c.kind === kind) ?? [];
+    const open = list.filter((c) => c.status === 'open').length;
+    const broken = list.some((c) => c.status === 'broken');
+    return { value: open > 0 ? `${open}/${list.length}` : t('ss.cut'), cls: broken ? 'warn' : open > 0 ? 'on-green' : 'val' };
+  };
+  const drg = chutes('DROGUE', ds?.drogueT);
+  const mns = chutes('MAIN', ds?.mainT);
+  const risersCut = ds?.fixed != null || (ds?.mainT != null && !ds.chutes.some((c) => c.kind === 'MAIN' && c.status === 'open'));
+  const bags = ds?.fixed != null && ds.bagsAt !== null && s.t >= ds.bagsAt;
   return (
     <div className="page syssum">
       <div className="ss-head">
-        <Cell label={t('ss.phase')} value={displayPhaseLabel(s.t, s.phase)} />
+        <Cell label={t('ss.phase')} value={displayPhaseLabel(s.t, s.phase, s.descent)} />
         <Cell label="LOS" value={link.los !== null ? formatMet(link.los) : '—'} />
         <Cell label="AOS" value={link.aos !== null ? formatMet(link.aos) : '—'} />
         <Cell label={t('ss.totalProp')} value={formatNumber(orionProp, 0)} unit="kg" />
@@ -67,7 +81,7 @@ export function SysSum({ s }: { s: SimState }): JSX.Element {
         <section>
           <h4>Comm</h4>
           <Cell label={t('ss.net')} value={s.comms.network} />
-          <Cell label={t('pg.link')} value={s.comms.los ? 'LOS' : 'AOS'} cls={s.comms.los ? 'warn' : 'on-green'} />
+          <Cell label={t('pg.link')} value={blackout ? t('ss.blackout') : s.comms.los ? 'LOS' : 'AOS'} cls={s.comms.los ? 'warn' : 'on-green'} />
           <Cell label={t('ss.delay')} value={formatNumber(s.comms.delay, 2)} unit="s" />
         </section>
         <section>
@@ -86,8 +100,18 @@ export function SysSum({ s }: { s: SimState }): JSX.Element {
         <section>
           <h4>Pyro</h4>
           <Cell label="Pyro Arm" value={sw.pyroArm ? t('ss.armed') : t('ss.safe')} cls={sw.pyroArm ? 'warn' : 'val'} />
-          <Cell label="ICPS Sep" value={s.vehicle.icpsSeparated ? t('ss.fired') : '—'} />
-          <Cell label="CM/SM Sep" value={s.vehicle.cmSeparated ? t('ss.fired') : '—'} />
+          {!s.vehicle.cmSeparated ? (
+            <>
+              <Cell label="ICPS Sep" value={s.vehicle.icpsSeparated ? t('ss.fired') : '—'} />
+              <Cell label="CM/SM Sep" value={s.vehicle.cmSeparated ? t('ss.fired') : '—'} />
+            </>
+          ) : (
+            <>
+              <Cell label="FBC" value={ds?.fbcT != null ? t('ss.fired') : '—'} />
+              <Cell label="Drogue · Main" value={`${drg.value} · ${mns.value}`} cls={drg.cls === 'warn' || mns.cls === 'warn' ? 'warn' : drg.cls === 'on-green' || mns.cls === 'on-green' ? 'on-green' : 'val'} />
+              <Cell label="Riser · Bags" value={`${risersCut ? t('ss.cut') : '—'} · ${bags ? t('ss.inflating') : '—'}`} />
+            </>
+          )}
         </section>
       </div>
     </div>

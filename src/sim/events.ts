@@ -1,7 +1,7 @@
 import { airVelocity } from './atmosphere';
 import { Ephemeris } from './bodies';
 import { losClearance } from './comms';
-import { BLACKOUT_HEAT_FLUX, DROGUE_DEPLOY_ALTITUDE, EI_ALTITUDE, MOON_SOI, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
+import { BLACKOUT_HEAT_FLUX, EI_ALTITUDE, MOON_SOI, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
 import { cmHeatFlux } from './entry';
 import { ShipState, StepperOptions, dp45Step, initialStep, integrate } from './integrator';
 import { dot, length, sub } from './math/vec3';
@@ -15,8 +15,14 @@ export type SimEventType =
   | 'ei'
   /** Climbs back above entry interface (a skip-out, once the entry has started). */
   | 'ei-exit'
-  /** Descends through the drogue deploy altitude. */
-  | 'drogue'
+  /**
+   * Descent under parachutes (stage 3): the forward bay cover mortars, the drogue cut with the main
+   * deploy and a parachute whose load reaches the strength of its lines (tagged with its id). Their
+   * monitors are passed as `extra` only while they apply.
+   */
+  | 'mortar'
+  | 'main-deploy'
+  | 'chute-load'
   /** The capsule's stagnation heat flux rises above / falls below the radio blackout threshold. */
   | 'blackout'
   | 'blackout-end'
@@ -33,21 +39,36 @@ export interface SimEvent {
   readonly state: ShipState;
   /** Propellant per tank at that instant (empty if the segment was unpowered). */
   readonly prop: readonly number[];
+  /** Which object an extra monitor watches (the parachute of a 'chute-load'). */
+  readonly tag?: string;
 }
 
 const TERMINAL: ReadonlySet<SimEventType> = new Set<SimEventType>(['ei', 'moon-impact', 'surface']);
 export const isTerminal = (type: SimEventType): boolean => TERMINAL.has(type);
-/** Terminal events of the capsule once it is alone (after E13): the entry ends at a skip-out or at the drogues. */
-export const ENTRY_TERMINAL: ReadonlySet<SimEventType> = new Set<SimEventType>(['ei', 'ei-exit', 'drogue', 'moon-impact', 'surface']);
+/**
+ * Terminal events of the capsule once it is alone (after E13): a skip-out, and every step of the
+ * descent, which changes the forces or the triggers ahead (the segment stops there).
+ */
+export const ENTRY_TERMINAL: ReadonlySet<SimEventType> = new Set<SimEventType>([
+  'ei',
+  'ei-exit',
+  'mortar',
+  'main-deploy',
+  'chute-load',
+  'moon-impact',
+  'surface',
+]);
 
-type G = (s: ShipState, t: number, eph: Ephemeris) => number;
+export type G = (s: ShipState, t: number, eph: Ephemeris) => number;
 
-interface Monitor {
+export interface Monitor {
   readonly g: G;
   /** Event when crossing from negative to positive. */
   readonly rising?: SimEventType;
   /** Event when crossing from positive to negative. */
   readonly falling?: SimEventType;
+  /** Carried by the event (extra monitors). */
+  readonly tag?: string;
 }
 
 const moonDist: G = (s, t, eph) => length(sub(s.r, eph.moon(t).r));
@@ -73,7 +94,6 @@ const MONITORS: readonly Monitor[] = [
   },
   { g: (s, t, eph) => moonDist(s, t, eph) - MOON_SOI, rising: 'soi-exit', falling: 'soi-enter' },
   { g: (s, t, eph) => earthDist(s, t, eph) - (R_EARTH + EI_ALTITUDE), falling: 'ei', rising: 'ei-exit' },
-  { g: (s, t, eph) => earthDist(s, t, eph) - (R_EARTH + DROGUE_DEPLOY_ALTITUDE), falling: 'drogue' },
   {
     // Plasma around the capsule: the stagnation heat flux against the blackout threshold.
     g: (s, t, eph) => {
@@ -149,6 +169,8 @@ export interface EventIntegrateOptions extends StepperOptions {
   terminal?: ReadonlySet<SimEventType>;
   /** Events not to detect at all (the entry interface once it has been crossed). */
   ignore?: ReadonlySet<SimEventType>;
+  /** Monitors that only apply to this segment (the descent's), after the fixed ones. */
+  extra?: readonly Monitor[];
 }
 
 export interface EventIntegrateResult {
@@ -185,23 +207,24 @@ export function integrateWithEvents(
   const terminal = opts.terminal ?? TERMINAL;
   const ignore = opts.ignore;
   const events: SimEvent[] = [];
-  let gPrev = MONITORS.map((m) => m.g(s, t, eph));
+  const monitors = opts.extra?.length ? [...MONITORS, ...opts.extra] : MONITORS;
+  let gPrev = monitors.map((m) => m.g(s, t, eph));
   while (t < t1 && steps < maxSteps) {
     const res = dp45Step(s, t, h, t1, eph, opts, prop);
     steps++;
-    const gNew = MONITORS.map((m) => m.g(res.state, res.t, eph));
+    const gNew = monitors.map((m) => m.g(res.state, res.t, eph));
     const found: SimEvent[] = [];
-    for (let i = 0; i < MONITORS.length; i++) {
+    for (let i = 0; i < monitors.length; i++) {
       const g0 = gPrev[i];
       const g1 = gNew[i];
       let type: SimEventType | undefined;
-      if (g0 < 0 && g1 >= 0) type = MONITORS[i].rising;
-      else if (g0 >= 0 && g1 < 0) type = MONITORS[i].falling;
+      if (g0 < 0 && g1 >= 0) type = monitors[i].rising;
+      else if (g0 >= 0 && g1 < 0) type = monitors[i].falling;
       if (!type || ignore?.has(type)) continue;
-      const hit = refine(MONITORS[i].g, s, t, g0, res.t, g1, eph, opts, prop);
+      const hit = refine(monitors[i].g, s, t, g0, res.t, g1, eph, opts, prop);
       // Closest approach to the Moon only counts inside its sphere of influence.
       if (type === 'perilune' && moonDist(hit.state, hit.t, eph) > MOON_SOI) continue;
-      found.push({ type, t: hit.t, state: hit.state, prop: hit.prop });
+      found.push({ type, t: hit.t, state: hit.state, prop: hit.prop, tag: monitors[i].tag });
     }
     found.sort((p, q) => p.t - q.t);
     const term = found.find((e) => terminal.has(e.type));

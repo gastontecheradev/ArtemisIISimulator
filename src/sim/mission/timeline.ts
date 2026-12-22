@@ -53,8 +53,8 @@ export function timeline(params: MissionParams): readonly MissionEvent[] {
     ev('E12', 'CREW', null),
     ev('E13', 'CREW', null),
     ev('E14', 'NONE', n.eiMet || null),
-    // For now E15 is reached at the drogue altitude, where the physics ends (stage 2 of the entry plan).
-    ev('E15', 'NONE', n.drogueMet || n.eiMet || null),
+    // E15 is the splashdown (stage 3 of the entry plan); the final shutdown follows 15 min later.
+    ev('E15', 'NONE', n.splashdownMet || n.drogueMet || n.eiMet || null),
   ];
 }
 
@@ -75,7 +75,16 @@ export function timelineStatus(s: SimState): TimelineRow[] {
     const marker = s.markers.find((m) => m.eventId === ev.id);
     // E1 and E2 happened even if the simulation started at E3.
     const before = (ev.id === 'E1' || ev.id === 'E2') && ev.met !== null && s.t >= ev.met;
-    if (ev.id === 'E15') return { ...ev, done: s.outcome?.kind === 'success', time: s.outcome?.kind === 'success' ? s.outcome.t : (p?.ei?.t ?? ev.met), predicted: !s.outcome && !!p?.ei };
+    if (ev.id === 'E15' && !marker) {
+      // From E13 the return's forecast gives it (guidance predictor and fall under parachutes);
+      // before, the predicted EI plus the nominal entry's duration.
+      const f = s.entryForecast;
+      if (f?.splashT != null) return { ...ev, done: false, time: f.splashT, predicted: true };
+      const n = s.params.nominal;
+      const lag = n.splashdownMet && n.eiMet ? n.splashdownMet - n.eiMet : 0;
+      const ei = p?.ei?.t ?? (s.record.ei ? s.record.ei.t : null);
+      return { ...ev, done: false, time: ei !== null ? ei + lag : ev.met, predicted: ei !== null };
+    }
     if (marker || before) return { ...ev, done: true, time: marker ? marker.t : ev.met, predicted: false };
     if (ev.id === 'E11' && p?.perilune && p.perilune.t > s.t) return { ...ev, done: false, time: p.perilune.t, predicted: true };
     if (ev.id === 'E14' && p?.ei) return { ...ev, done: false, time: p.ei.t, predicted: true };
@@ -94,7 +103,7 @@ export function nextEvent(s: SimState): NextEvent | null {
   if (s.outcome) return null;
   let best: NextEvent | null = null;
   for (const row of timelineStatus(s)) {
-    if (row.done || row.time === null || row.time <= s.t || row.id === 'E15') continue;
+    if (row.done || row.time === null || row.time <= s.t) continue;
     // E10 and E12 are spans, not instants; E6–E9 only count while still pending.
     if (row.id === 'E10' || row.id === 'E12') continue;
     if (!best || row.time < best.t) best = { id: row.id, short: row.short, t: row.time };

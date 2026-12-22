@@ -65,10 +65,18 @@
       "angleDeg": 7.0258350652082555
     },
     "cmRaiseDuration": 17.977457307364045,
-    "drogueMet": 781431.5230756125,
-    "drogueTargetMiss": 1.4292523012999583,
+    "drogueMet": 781431.5049841992,
+    "drogueTargetMiss": 1.4299365238952668,
+    "drogueSpeed": 152.99642822954576,
     "peakG": 3.6867945150632977,
     "blackoutStart": 780821.5448771995,
-    "blackoutEnd": 781210.5251796178
+    "blackoutEnd": 781210.5251796178,
+    "mainsMet": 781509.1351200446,
+    "mainsSpeed": 55.45323815971726,
+    "splashdownMet": 781654.8368549017,
+    "splashdownSpeed": 7.585213634483834,
+    "splashdownTargetMiss": 1.1545233316068837,
+    "splashdownMass": 10007.631617677524,
+    "floatMass": 9641.631617677524
   }
 }
