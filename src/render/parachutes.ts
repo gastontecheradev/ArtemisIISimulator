@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { airVelocity } from '../sim/atmosphere';
-import { CHUTES } from '../sim/constants';
+import { SEA_LEVEL_DENSITY, airVelocity } from '../sim/atmosphere';
+import { CHUTES, EARTH_ROTATION_IN_PLANE, MAIN_BALLISTIC } from '../sim/constants';
 import { Chute, DescentState, chuteArea } from '../sim/descent';
-import { Vec3, add, cross, dot, length, normalize, rotateAbout, scale, sub } from '../sim/math/vec3';
+import { Vec3, add, cross, dot, length, normalize, rotateAbout, rotateZ, scale, sub } from '../sim/math/vec3';
 import { SimState, ephemerisOf } from '../sim/state';
+import { G0 } from '../sim/vehicle';
+import { seaFrame } from './ocean';
 import { hash3 } from './pad';
 import { CM_OUTLINE } from './vehicle';
 import { KM_TO_SCENE } from './worldToScene';
@@ -328,6 +330,21 @@ export interface ParachuteInput {
   /** The capsule's axis as drawn (unit, inertial): the risers and the cover's parachutes attach on it. */
   readonly axis: Vec3;
   readonly parts: readonly ReleasedPart[];
+  /** Afloat: the sea, for the mains cut at the splashdown (they fall on it, lie and sink). */
+  readonly sea?: SeaInput;
+}
+
+/** The sea around the capsule afloat, as the mains on the water need it. */
+export interface SeaInput {
+  /** Splashdown MET and speed (m/s). */
+  readonly splashT: number;
+  readonly speed: number;
+  /** The water's east, north and up (unit, inertial axes) at the capsule's point. */
+  readonly east: Vec3;
+  readonly north: Vec3;
+  readonly up: Vec3;
+  /** Height of the water (m) at (east, north) m from the capsule's point (ocean.ts; flat without it). */
+  height(e: number, n: number): number;
 }
 
 export interface CanopyLook {
@@ -355,9 +372,27 @@ export interface ParachuteLook {
 
 const isReleasedKind = (k: string): k is ReleasedPart['kind'] => k === 'FBC' || k === 'DROGUE' || k === 'MAIN';
 
-/** What parachuteLook needs from the state, or null without a descent (or without the capsule alone). */
-export function parachuteInput(s: SimState, axis: Vec3 = s.attitude.dir): ParachuteInput | null {
+/**
+ * What parachuteLook needs from the state, or null without a descent (or without the capsule alone).
+ * Afloat, `waterHeight` gives the water's height around the capsule (ocean.ts); flat without it.
+ */
+export function parachuteInput(s: SimState, axis: Vec3 = s.attitude.dir, waterHeight?: (e: number, n: number) => number): ParachuteInput | null {
   if (!s.descent || !s.vehicle.cmSeparated) return null;
+  const splash = s.record.splash;
+  let sea: SeaInput | undefined;
+  if (s.descent.fixed && splash) {
+    // The patch's axes turn with Earth (its mesh's local axes are those of MET 0).
+    const f = seaFrame(normalize(s.descent.fixed));
+    const turn = EARTH_ROTATION_IN_PLANE * s.t;
+    sea = {
+      splashT: splash.t,
+      speed: splash.speed * 1000,
+      east: rotateZ(f.east, turn),
+      north: rotateZ(f.north, turn),
+      up: rotateZ(f.up, turn),
+      height: waterHeight ?? (() => 0),
+    };
+  }
   const earth = ephemerisOf(s).earth(s.t);
   const parts: ReleasedPart[] = [];
   for (const b of s.debris) {
@@ -380,6 +415,7 @@ export function parachuteInput(s: SimState, axis: Vec3 = s.attitude.dir): Parach
     up: normalize(sub(s.ship.r, earth.r)),
     axis,
     parts,
+    sea,
   };
 }
 
@@ -489,6 +525,11 @@ export function parachuteLook(input: ParachuteInput): ParachuteLook {
     const i = indexOf(c.id);
     const n = SPECS[kind].count;
     const breath = breathOf(kind, i, t);
+    // The mains cut at the splashdown fall on the sea, lie on it and sink.
+    if (input.sea && kind === 'MAIN' && c.status === 'cut' && c.endedAt === input.sea.splashT) {
+      out.push(...mainOnWater(c.id, i, n, input.sea, t));
+      continue;
+    }
     let look: CanopyLook | null = null;
     if (c.status === 'open') {
       const shape = canopyShape(kind, chuteArea(c, t), breath);
@@ -526,6 +567,98 @@ export function parachuteLook(input: ParachuteInput): ParachuteLook {
     }
   }
   return { canopies: out };
+}
+
+/**
+ * The mains cut at the splashdown ([CPAS26]: cut when the water is detected; they sank in under
+ * 10 min and were not recovered). Drawing choices: each falls straight down from where it hung (no
+ * wind, as in the physics), from the splashdown speed to the terminal speed of a main settling at
+ * ~10 % of its open area (MAIN_BALLISTIC, ~4.6 m/s), collapsing as any released canopy, its lines and
+ * riser going in BLEND.MAIN s from the capsule to hanging slack under it; when its skirt
+ * reaches the water it spreads in `spread` s into a low crumpled dome (`radius` of its projected
+ * radius, `height` tall) floating `float` m up, its lines and riser lying towards the capsule; it
+ * starts to sink `sinkFor` s before its sink time (`sink`, one per main, all under 10 min) and is gone
+ * after it.
+ */
+export const ON_WATER = { spread: 6, radius: 0.7, height: 0.8, float: 0.3, depth: 0.6, sink: [6 * 60, 7.5 * 60, 9 * 60], sinkFor: 90 } as const;
+const MAIN_TERMINAL = Math.sqrt((2 * G0) / (SEA_LEVEL_DENSITY * MAIN_BALLISTIC)); // m/s
+const MAIN_SETTLE = MAIN_TERMINAL / G0; // s
+
+/** How far a main has fallen (m) `tau` s after its cut at `v0` m/s. */
+export function mainFall(tau: number, v0: number): number {
+  return MAIN_TERMINAL * tau + (v0 - MAIN_TERMINAL) * MAIN_SETTLE * (1 - Math.exp(-tau / MAIN_SETTLE));
+}
+
+/** Main `i` (and its pilot) cut at the splashdown, at MET t. */
+function mainOnWater(id: string, i: number, n: number, sea: SeaInput, t: number): CanopyLook[] {
+  const tau = t - sea.splashT;
+  const sink = ON_WATER.sink[i % ON_WATER.sink.length];
+  if (tau < 0 || tau >= sink) return [];
+  const full = CHUTES.MAIN.stages[CHUTES.MAIN.stages.length - 1];
+  const sp = SPECS.MAIN;
+  const enuOf = (p: Vec3): [number, number, number] => [dot(p, sea.east), dot(p, sea.north), dot(p, sea.up)];
+  const at = (e: number, nn: number, z: number): Vec3 => add(add(scale(sea.east, e), scale(sea.north, nn)), scale(sea.up, z));
+  /** A point kept on or above the water. */
+  const aboveWater = (p: Vec3, margin: number): Vec3 => {
+    const [e, nn, z] = enuOf(p);
+    const w = sea.height(e, nn) + margin;
+    return z >= w ? p : at(e, nn, w);
+  };
+  // Where it hung at the splashdown: under the risers, straight up (the capsule was coming straight down).
+  const hungShape = canopyShape('MAIN', full, breathOf('MAIN', i, sea.splashT));
+  const hung = attachedPlace('MAIN', i, n, scale(sea.up, RISER_STATION - CM_OUTLINE.center), sea.up, hungShape, sea.splashT);
+  const [e0, n0, z0] = enuOf(hung.skirt);
+  // When its skirt reaches the sea level, by bisection on the monotonic fall.
+  let lo = 0;
+  let hi = 120;
+  for (let k = 0; k < 40; k++) {
+    const mid = 0.5 * (lo + hi);
+    if (mainFall(mid, sea.speed) < z0) lo = mid;
+    else hi = mid;
+  }
+  const landed = 0.5 * (lo + hi);
+  const collapse = 1 - COLLAPSE * smooth01(tau / COLLAPSE_TIME);
+  const falling = canopyShape('MAIN', full, breathOf('MAIN', i, t), collapse);
+  const fallZ = z0 - mainFall(Math.min(tau, landed), sea.speed);
+  const water = sea.height(e0, n0);
+  const h = Math.sqrt(Math.max(0, sp.lines * sp.lines - falling.skirtR * falling.skirtR));
+  let skirt = at(e0, n0, fallZ);
+  let confluence = aboveWater(sub(skirt, scale(sea.up, h)), 0.05);
+  let attach = aboveWater(sub(confluence, scale(sea.up, sp.riser * RISER_SLACK)), 0.05);
+  // From where its lines and riser hung (converging on the capsule) to hanging slack under it.
+  const free = smooth01(tau / BLEND.MAIN);
+  confluence = lerp(hung.confluence, confluence, free);
+  attach = lerp(hung.attach, attach, free);
+  let profile: readonly Rz[] = falling.profile;
+  if (tau > landed) {
+    // Spread on the water, then sink.
+    const w = smooth01((tau - landed) / ON_WATER.spread);
+    const R = (ON_WATER.radius * sp.projected) / 2;
+    const lying = meridian(0.92 * R, R, sp.vent, 0.3, ON_WATER.height);
+    profile = falling.profile.map(([r, z], k) => [r + (lying[k][0] - r) * w, z + (lying[k][1] - z) * w] as Rz);
+    const sinking = smooth01((tau - (sink - ON_WATER.sinkFor)) / ON_WATER.sinkFor);
+    const floatZ = water + ON_WATER.float - (ON_WATER.float + ON_WATER.depth) * sinking;
+    skirt = at(e0, n0, Math.max(fallZ, water) + (floatZ - Math.max(fallZ, water)) * w);
+    // Lines and riser lying towards the capsule.
+    const d = Math.hypot(e0, n0) || 1;
+    const toward = (reach: number): Vec3 => at(e0 - (e0 / d) * reach, n0 - (n0 / d) * reach, 0);
+    const lineEnd = toward(Math.min(0.8 * d, R + 6));
+    const riserEnd = toward(Math.min(0.9 * d, R + 9));
+    const onWater = (p: Vec3): Vec3 => {
+      const [e, nn] = enuOf(p);
+      return at(e, nn, sea.height(e, nn) + 0.05 - (ON_WATER.float + ON_WATER.depth) * sinking);
+    };
+    confluence = lerp(confluence, onWater(lineEnd), w);
+    attach = lerp(attach, onWater(riserEnd), w);
+  }
+  const main: CanopyLook = { id, kind: 'MAIN', skirt, axis: sea.up, ref: gorePlace('MAIN', i, sea.up), profile, confluence, attach, torn: false, released: true };
+  const out = [main];
+  // Its pilot rides on the apex until the main lies on the water.
+  if (tau <= landed) {
+    const shape = canopyShape('PILOT', 1, breathOf('PILOT', i, t), 1 - PILOT_LIMP);
+    out.push(canopy(`PILOT-${i + 1}`, 'PILOT', i, attachedPlace('PILOT', 0, 1, apexOf(main), sea.up, shape, t), shape, false, true));
+  }
+  return out;
 }
 
 /**

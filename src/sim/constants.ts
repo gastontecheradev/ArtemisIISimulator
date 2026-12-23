@@ -49,6 +49,9 @@
  *   the Orion Parachute System", AIAA 2026, NTRS 20260003320: what the parachutes did in the flight.
  * - [A1D26] NASA, "Artemis I Flight Day 26: Orion Crew Module Separation from Service Module
  *   Complete", blog, 2022-12-11: the uprighting bags inflate regardless and upright in < 4 min.
+ * - [NDBC] NOAA National Data Buoy Center, buoys 46086 (San Clemente Basin) and 46232 (Point Loma
+ *   South), 2026-04-11 00:10 UTC, the hour of Artemis II's splashdown off San Diego (entry plan, §2):
+ *   the sea of the day, drawn on the model's splashdown (D2, D9).
  */
 
 // --- Physics ---
@@ -625,6 +628,21 @@ export const SHUTDOWN_AFTER_SPLASH = 15 * 60; // s
 export const FBC_BALLISTIC = (3 * 0.5 * Math.PI * 1.0668 ** 2 + 2) / (FBC_MASS + 3 * FBCP_MASS);
 export const DROGUE_BALLISTIC = (0.1 * 23.2) / 29;
 export const MAIN_BALLISTIC = (0.1 * 920) / 122;
+
+// --- The sea at the splashdown (only the 3D view draws it; the physics has no waves) ---
+/**
+ * [NDBC] Buoy 46086 at 00:10 UTC on 2026-04-11: significant wave height 1.16 m, dominant period
+ * 17.4 s, mean (zero-crossing) period 9.5 s, swell from 221° (southwest). Buoy 46232 agrees
+ * (1.11 m, 16.7 s, from 206°). A long southern-hemisphere swell under a weak local sea.
+ */
+export const SEA_STATE = { hs: 1.16, peakPeriod: 17.4, meanPeriod: 9.5, fromDeg: 221 } as const;
+/** [NDBC] Wind at buoy 46086 at the same hour: from 256° (west-southwest) at 2.5 m/s. */
+export const SEA_WIND = { fromDeg: 256, speed: 2.5 } as const;
+/**
+ * Seawater density (kg/m³), for the capsule's waterline in the drawing. ASSUMPTION: the usual value of
+ * surface seawater (from memory, unverified).
+ */
+export const SEAWATER_DENSITY = 1025;
 
 // --- Attitude (ASSUMPTIONS: I could not find Orion's real maneuver rates) ---
 /** Rate at which the autopilot reorients the spacecraft (rad/s). */

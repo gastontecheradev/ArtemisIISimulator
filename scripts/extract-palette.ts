@@ -119,6 +119,16 @@ const SWATCHES: Swatch[] = [
   { name: 'chute-white', image: 'entry/main-parachutes.jpg', box: [0.5375, 0.123, 0.6825, 0.246], pick: 'bright', top: 0.08, note: 'main parachute, white stripes' },
   { name: 'chute-drogue', image: 'entry/drogue-parachute.jpg', box: [0.555, 0.1, 0.635, 0.17], pick: 'bright', top: 0.25, note: 'drogue parachute ribbons' },
   { name: 'chute-line', image: 'entry/main-parachutes.jpg', box: [0.455, 0.55, 0.475, 0.59], pick: 'bright', top: 0.1, note: 'suspension lines and risers' },
+  // The sea at the splashdown (stage 7 of the entry plan). From the photo of the splashdown off San
+  // Diego (a screen capture of NASA's page): the sea in front, below the capsule, and the band just
+  // below the horizon (it reflects the sky, lighter); the splash at the capsule (its brightest
+  // thirtieth). From a frame of the broadcast of the capsule afloat: the sea beside it (looking down,
+  // darker) and the uprighting bags (their most orange sixth).
+  { name: 'sea-front', image: 'entry/parachutes.jpg', box: [0.02, 0.86, 0.6, 0.96], pick: 'median', note: 'sea in front' },
+  { name: 'sea-horizon', image: 'entry/parachutes.jpg', box: [0.02, 0.672, 0.6, 0.7], pick: 'median', note: 'sea below the horizon' },
+  { name: 'splash', image: 'entry/parachutes.jpg', box: [0.29, 0.7, 0.33, 0.735], pick: 'bright', top: 0.03, note: 'splash at the capsule' },
+  { name: 'sea-near', image: 'entry/bags-ocean.jpg', box: [0, 0.05, 0.3, 0.6], pick: 'median', note: 'sea beside the capsule afloat' },
+  { name: 'bags', image: 'entry/bags-ocean.jpg', box: [0.31, 0.18, 0.64, 0.5], pick: 'red', top: 0.15, note: 'uprighting bags' },
 ];
 
 const score: Record<Exclude<Criterion, 'median'>, (p: Rgb) => number> = {

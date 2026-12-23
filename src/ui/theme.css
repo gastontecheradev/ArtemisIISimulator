@@ -57,6 +57,11 @@
   --c-chute-white: #e9c7c4; /* main parachute, white stripes */
   --c-chute-drogue: #c2b7a8; /* drogue parachute ribbons */
   --c-chute-line: #9cb2c5; /* suspension lines and risers */
+  --c-sea-front: #14436e; /* sea in front */
+  --c-sea-horizon: #225586; /* sea below the horizon */
+  --c-splash: #efddd9; /* splash at the capsule */
+  --c-sea-near: #122d54; /* sea beside the capsule afloat */
+  --c-bags: #c65747; /* uprighting bags */
 }
 /* palette:end */
 

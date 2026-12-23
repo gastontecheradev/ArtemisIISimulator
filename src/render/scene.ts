@@ -5,6 +5,7 @@ import { EARTH_ROTATION_IN_PLANE, MOON_SOI, R_EARTH, R_MOON } from '../sim/const
 import { airVelocity } from '../sim/atmosphere';
 import { formatMet } from '../sim/format';
 import { getLocale, tr } from '../sim/i18n';
+import { DescentState } from '../sim/descent';
 import { Vec3, ZERO, add, angleBetween, cross, dot, length, normalize, rotateAbout, rotateZ, scale, sub } from '../sim/math/vec3';
 import nominalRaw from '../sim/mission/nominal-path.json';
 import { landingTargetAngle } from '../sim/mission/entryForecast';
@@ -12,15 +13,17 @@ import { groundPoint } from '../sim/mission/entryGuidance';
 import { MissionParams } from '../sim/mission/params';
 import { timeline } from '../sim/mission/timeline';
 import { Marker, SimState, TrailPoint, ephemerisOf } from '../sim/state';
-import { VehicleConfig } from '../sim/vehicle';
+import { VehicleConfig, totalMass } from '../sim/vehicle';
 import { createAtmosphere } from './atmosphere';
+import { OCEAN_RADIUS_M, createOcean, createOceanLayout, earthMeshPole, seaCenter, seaFrame, seaSurface, splashCameraEye, waveOffset, waveOrigin } from './ocean';
+import { bagLooks, createSplash, floatPose } from './splash';
 import { createBodies } from './bodies';
 import { CameraRig, createOrthoRig, createPerspectiveRig } from './camera';
 import { createOverlay } from './markers';
 import { createPadModel } from './pad';
 import { createPadCloud, riseFromTrail } from './padCloud';
-import { createPadGround, liftAboveGround, padAxes, padCameraEye } from './padGround';
-import { createParachutes, descentSpan, parachuteInput, parachuteLook, towedAxis, trailDirection } from './parachutes';
+import { GROUND_RADIUS_M, createPadGround, liftAboveGround, padAxes, padCameraEye } from './padGround';
+import { ON_WATER, createParachutes, descentSpan, parachuteInput, parachuteLook, towedAxis, trailDirection } from './parachutes';
 import { createGroundLayout } from './padLayout';
 import { SmLook, charOf, createPlasma, plasmaInput, plasmaLook, smPlasmaLook } from './plasma';
 import { createStars } from './stars';
@@ -30,11 +33,12 @@ import { createWake } from './wake';
 import { KM_TO_SCENE, ViewFrame, toDisplayFrame, worldToScene } from './worldToScene';
 
 /**
- * 'auto' watches the launch from the pad camera and then follows the spacecraft up close (3D). The
- * fixed modes frame the spacecraft, Earth, the Moon or the whole system, or stand on the ground by
- * the pad ('pad', with the local vertical up).
+ * 'auto' watches the launch from the pad camera, then follows the spacecraft up close (3D) and, from
+ * the mains, watches the splashdown from the water. The fixed modes frame the spacecraft, Earth, the
+ * Moon or the whole system, or stand by the pad ('pad') or on the water by the splashdown ('splash'),
+ * both with the local vertical up.
  */
-export type CameraMode = 'auto' | 'overview' | 'ship' | 'earth' | 'moon' | 'pad';
+export type CameraMode = 'auto' | 'overview' | 'ship' | 'earth' | 'moon' | 'pad' | 'splash';
 type FixedMode = Exclude<CameraMode, 'auto'>;
 
 /**
@@ -42,10 +46,15 @@ type FixedMode = Exclude<CameraMode, 'auto'>;
  * plan). Drawing choice: by then the rocket is a few km up and small from the ground.
  */
 export const AUTO_PAD_UNTIL = 30;
-/** Real seconds AUTO takes to go from the pad camera to the spacecraft camera (drawing choice). */
+/** Real seconds AUTO takes to go from the pad camera to the spacecraft camera, or to the splashdown one (drawing choice). */
 const PAD_BLEND_S = 2.5;
 
-/** The camera a 3D view actually uses at time `t` with the chosen mode. */
+/**
+ * How much the splashdown camera frames (m of height in view): under parachutes, this many times the
+ * span along the risers; afloat, the capsule with its mains on the water, then the capsule with its
+ * bags. Drawing choices.
+ */
+const SPLASH_FRAME = { chutes: 1.3, mains: 60, afloat: 18 } as const;
 
 /**
  * Landing target and predicted splashdown point for the map's HTML layer (from the CM/SM separation):
@@ -65,9 +74,16 @@ function landingMarks(s: SimState, earthR: Vec3): { target: { r: Vec3; title: st
         : null,
   };
 }
-export function effectiveCameraMode(mode: CameraMode, t: number): FixedMode {
+/**
+ * The camera a 3D view actually uses at time `t` with the chosen mode: AUTO stands by the pad until
+ * AUTO_PAD_UNTIL, follows the spacecraft, and watches from the water from the mains' deployment and
+ * afloat (D8 of the entry plan).
+ */
+export function effectiveCameraMode(mode: CameraMode, t: number, descent?: DescentState | null): FixedMode {
   if (mode !== 'auto') return mode;
-  return t < AUTO_PAD_UNTIL ? 'pad' : 'ship';
+  if (t < AUTO_PAD_UNTIL) return 'pad';
+  if (descent && (descent.fixed || (descent.mainT !== null && t >= descent.mainT))) return 'splash';
+  return 'ship';
 }
 /**
  * Three views: the 2D map (static, fixed scale covering the whole mission, in the
@@ -243,9 +259,10 @@ function defaultRadius(mode: FixedMode, rotating: boolean, cfg: VehicleConfig, c
   switch (mode) {
     case 'overview':
       return rotating ? 290000 : 470000;
-    // The pad camera does not orbit: this only sets up the orbit camera it hands over to.
+    // The pad and splashdown cameras do not orbit: this only sets up the orbit camera they hand over to.
     case 'ship':
     case 'pad':
+    case 'splash':
       return Math.max(closeRadius(cfg), (CHUTE_FRAME * chuteSpan) / 1000);
     // Bodies at real scale in 3D: framings of about three times their radius plus low orbit.
     case 'earth':
@@ -373,15 +390,23 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
         anisotropy,
       )
     : null;
+  // The sea's waves and colors (ocean.ts), with the blues of the photos of the splashdown: only in 3D.
+  const oceanLayout = is3d
+    ? createOceanLayout({ horizon: cssVar(container, '--c-sea-horizon'), front: cssVar(container, '--c-sea-front'), near: cssVar(container, '--c-sea-near') })
+    : null;
   const bodies = createBodies({
     earth: cssVar(container, '--c-body-earth'),
     moon: cssVar(container, '--c-body-moon'),
     orbit: cssVar(container, '--c-label'),
     ei: cssVar(container, '--c-caution'),
-  }, isMap, is3d ? { size: '4k', anisotropy: renderer.capabilities.getMaxAnisotropy(), detail: true } : null, atmosphere ? { haze: atmosphere.haze, layout: groundLayout?.surface } : null);
+  }, isMap, is3d ? { size: '4k', anisotropy: renderer.capabilities.getMaxAnisotropy(), detail: true } : null, atmosphere ? { haze: atmosphere.haze, layout: groundLayout?.surface, ocean: oceanLayout?.surface } : null);
   bodies.setLit(is3d);
   // The pad's own ground (padGround.ts), only in 3D: Earth leaves a hole for it.
   const ground = is3d && bodies.groundMaterial ? createPadGround(bodies.groundMaterial) : null;
+  // The sea at the splashdown (ocean.ts), only in 3D: Earth's mesh is recentered there when the camera is near.
+  const ocean = is3d && oceanLayout && bodies.oceanMaterial ? createOcean(bodies.oceanMaterial, oceanLayout) : null;
+  // The splash, the capsule's bags (splash.ts).
+  const splash = is3d ? createSplash({ splash: cssVar(container, '--c-splash'), bags: cssVar(container, '--c-bags') }) : null;
   // The entry interface ring stays on the map and the inset (where it reads as a
   // reference); in 3D it is hidden: next to the textured Earth it looked like the equator.
   bodies.eiRing.visible = !is3d;
@@ -410,6 +435,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   const debrisGroup = new THREE.Group();
   scene.add(bodies.group, trails.group);
   if (ground) scene.add(ground.mesh);
+  if (ocean) scene.add(ocean.mesh);
   // The ascent's exhaust wake in the air (wake.ts), at real scale, and the vapor, water and launch
   // cloud on the pad (padCloud.ts): only in 3D, with the colors of the launch photos.
   const smoke = { steam: cssVar(container, '--c-smoke-steam'), tan: cssVar(container, '--c-smoke-tan') };
@@ -463,6 +489,10 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   // The plasma's glow on the capsule (always present, dark without plasma: no shader recompiles).
   if (plasma) shipScene.add(...plasma.lights);
   if (chutes) shipScene.add(chutes.group);
+  if (splash) {
+    shipScene.add(splash.group);
+    model?.group.add(splash.bags);
+  }
   // Near the spacecraft (or the pad) that pass uses its own far plane (see SHIP_DEPTH_KM), and Earth
   // only writes its depth there, so the ground still hides what is under it (the flames on the pad).
   // The pad's ground writes its depth there too, at the same precision as the spacecraft.
@@ -471,6 +501,14 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   earthDepth.matrixAutoUpdate = false;
   shipScene.add(earthDepth);
   if (ground) shipScene.add(ground.depth);
+  if (ocean) {
+    shipScene.add(ocean.depth);
+    // After the capsule (cut at the water instead: waterPlane) so a tie never takes its color, and
+    // before the parachutes, so what sinks goes under the water.
+    ocean.depth.renderOrder = 1;
+    renderer.localClippingEnabled = true;
+  }
+  if (chutes) chutes.group.renderOrder = 2;
   const overlay = createOverlay(container);
   const rig: CameraRig = is3d ? createPerspectiveRig(renderer.domElement) : createOrthoRig(renderer.domElement);
   // The inset is static. The map has zoom (wheel or pinch, towards the cursor) and can be
@@ -543,12 +581,46 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   /** Heading the spacecraft is drawn with (drawing frame), smoothed between frames. */
   let heading: Vec3 | null = null;
   let lastT = -Infinity;
-  /** Weight of the pad camera (0 = orbit camera, 1 = pad camera); AUTO moves it smoothly. */
+  /** Weight of the fixed camera (0 = orbit camera, 1 = the pad or splashdown camera); AUTO moves it smoothly. */
   let padWeight = 0;
+  /** Which fixed camera the weight refers to (the last one chosen). */
+  let fixedKind: 'pad' | 'splash' = 'pad';
   let lastCameraSetting: CameraMode | null = null;
   let lastCameraT = -Infinity;
   /** The pad camera's field of view is reset to frame the rocket the next time it is placed. */
   let padFovPending = true;
+  /** The splashdown camera's framing is reset when the descent's stage changes (key of the last one). */
+  let splashFrameKey = '';
+  /** The sea's center on the sea-level sphere (scene units) and its axes in the drawing frame. */
+  const seaOrigin = new THREE.Vector3();
+  let seaAxes: { east: Vec3; north: Vec3; up: Vec3 } | null = null;
+  const meshQ = new THREE.Quaternion();
+  const turnQ = new THREE.Quaternion();
+  const poleV = new THREE.Vector3();
+  const Y3 = new THREE.Vector3(0, 1, 0);
+  const Z3 = new THREE.Vector3(0, 0, 1);
+  const physicsPoint = new THREE.Vector3();
+  /**
+   * Afloat, the capsule's hull is cut at the water's surface under it (a plane with the wave's slope
+   * there). The depth buffer cannot do it: Three's logarithmic depth goes through 1 + w in float32,
+   * and with w in scene units (1,000 km) that is ~0.12 m near the camera; along the waterline the hull
+   * and the water are closer than that and fought in speckles.
+   */
+  const waterPlane = new THREE.Plane();
+  const waterPlanes = [waterPlane];
+  let hullClipped = false;
+  const clipHull = (on: boolean): void => {
+    if (!model || (!on && !hullClipped)) return;
+    hullClipped = on;
+    model.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const mat of Array.isArray(m) ? m : [m]) {
+        const want = on ? waterPlanes : null;
+        if (mat.clippingPlanes !== want) mat.clippingPlanes = want;
+      }
+    });
+  };
   /** Sea-level point under the launch site (scene units) and the pad's axes in the drawing frame. */
   const padOrigin = new THREE.Vector3();
   let axes = padAxes(0);
@@ -628,6 +700,29 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const lifted = liftAboveGround(enu, Math.max(1, (0.05 * pos.length()) / M_TO_SCENE));
     if (lifted !== enu) enuToScene(lifted, pos);
   };
+  /** East-north-up meters from the sea patch's center to scene units. */
+  const seaToScene = (p: Vec3, out: THREE.Vector3): THREE.Vector3 => {
+    const a = seaAxes;
+    if (!a) return out.copy(seaOrigin);
+    return out
+      .copy(seaOrigin)
+      .addScaledVector(vy.set(a.east.x, a.east.y, a.east.z), p.x * M_TO_SCENE)
+      .addScaledVector(vy.set(a.north.x, a.north.y, a.north.z), p.y * M_TO_SCENE)
+      .addScaledVector(vy.set(a.up.x, a.up.y, a.up.z), p.z * M_TO_SCENE);
+  };
+  /** Over the sea patch, the orbit camera stays above the waves' crests. */
+  const keepAboveSea = (pos: THREE.Vector3): void => {
+    const a = seaAxes;
+    if (!a) return;
+    tmp.subVectors(pos, seaOrigin).divideScalar(M_TO_SCENE);
+    const t3 = { x: tmp.x, y: tmp.y, z: tmp.z };
+    const e = dot(t3, a.east);
+    const n = dot(t3, a.north);
+    if (Math.hypot(e, n) > OCEAN_RADIUS_M) return;
+    // Height above the sea-level sphere (the curvature is a few meters at the patch's edge).
+    const min = Math.max(3, (0.05 * pos.length()) / M_TO_SCENE) - (e * e + n * n) / (2 * R_EARTH * 1000);
+    if (dot(t3, a.up) < min) seaToScene({ x: e, y: n, z: min }, pos);
+  };
 
   const draw = (now: number): void => {
     raf = requestAnimationFrame(draw);
@@ -652,6 +747,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const toSun = displayDir(sunDirection(s.t));
     sun.position.set(toSun.x, toSun.y, toSun.z);
     shipSun.position.copy(sun.position);
+    // The sea patch's center (Earth-fixed), from the CM/SM separation on: only the 3D view draws the sea.
+    const seaC = ocean ? seaCenter(s) : null;
 
     // --- Camera: effective mode and framing ---
     const base: ViewFrame = { eph, rotating, angle: mapAngle, origin: ZERO };
@@ -698,20 +795,25 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
         }
       }
     } else {
-      const mode = effectiveCameraMode(settings.cameraMode, s.t);
+      let mode = effectiveCameraMode(settings.cameraMode, s.t, s.descent);
+      // With no splashdown to watch yet (before the CM/SM separation), the splashdown camera follows the spacecraft.
+      if (mode === 'splash' && !seaC) mode = 'ship';
       const radius = defaultRadius(mode, rotating, s.vehicle, descentSpan(s.descent, s.t));
       camera = { mode, radius };
       const cameraKey = `${settings.cameraMode}|${mode}|${radius}|${settings.frame}`;
       if (cameraKey !== lastCameraKey) {
         // Only reframes when the mode or the stage changes: in between, the manual zoom is respected.
         rig.setViewRadius(radius);
-        if (mode === 'ship') aimFromSide(rig.control.position, s);
+        if (mode === 'ship' || mode === 'splash') aimFromSide(rig.control.position, s);
         if (mode === 'pad') padFovPending = true;
+        if (mode === 'splash') splashFrameKey = '';
         lastCameraKey = cameraKey;
       }
-      // Pad camera weight: a mode picked by hand, or time going back, switches at once; AUTO
-      // handing over from the pad to the spacecraft camera blends over PAD_BLEND_S real seconds.
-      const target = mode === 'pad' ? 1 : 0;
+      if (mode === 'pad' || mode === 'splash') fixedKind = mode;
+      // Fixed camera weight: a mode picked by hand, or time going back, switches at once; AUTO handing
+      // over from the pad to the spacecraft camera, or from it to the splashdown one, blends over
+      // PAD_BLEND_S real seconds.
+      const target = mode === 'pad' || mode === 'splash' ? 1 : 0;
       if (settings.cameraMode !== lastCameraSetting || s.t < lastCameraT) padWeight = target;
       else padWeight += Math.max(-dt / PAD_BLEND_S, Math.min(dt / PAD_BLEND_S, target - padWeight));
       lastCameraSetting = settings.cameraMode;
@@ -745,6 +847,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       }
       if (camera.mode === 'ship') return add(add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm)), chuteFocus);
       if (camera.mode === 'pad') return add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm));
+      if (camera.mode === 'splash') return add(toDisplayFrame(s.ship.r, s.t, base), chuteFocus);
       if (camera.mode === 'earth') return toDisplayFrame(earth.r, s.t, base);
       if (camera.mode === 'moon') return toDisplayFrame(moon.r, s.t, base);
       return rotating ? scale(add(toDisplayFrame(earth.r, s.t, base), toDisplayFrame(moon.r, s.t, base)), 0.5) : ZERO;
@@ -755,23 +858,35 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     worldToScene(earth.r, s.t, frame, bodies.earth.position);
     worldToScene(moon.r, s.t, frame, bodies.moon.position);
     // Earth rotates with the pad: that way the launch site always falls on a
-    // vertex of the sphere and the rocket rests on the ground, not on a lower facet.
-    bodies.earth.rotation.z = EARTH_ROTATION_IN_PLANE * s.t - frameAngle;
+    // vertex of the sphere and the rocket rests on the ground, not on a lower facet. Near the sea
+    // patch its mesh is recentered there (once the camera is placed, below).
+    const earthTurn = EARTH_ROTATION_IN_PLANE * s.t - frameAngle;
+    turnQ.setFromAxisAngle(Z3, earthTurn);
+    bodies.earth.quaternion.copy(turnQ);
     // The pad's frame turns with Earth's mesh (its local +y is the pad). Its sea-level point is
     // computed in double precision, relative to the floating origin like everything else.
-    axes = padAxes(bodies.earth.rotation.z);
+    axes = padAxes(earthTurn);
     padOrigin.copy(bodies.earth.position).addScaledVector(vx.set(axes.up.x, axes.up.y, axes.up.z), R_EARTH * KM_TO_SCENE);
     ground?.place(padOrigin, axes, M_TO_SCENE);
     padModel?.place(padOrigin, axes, M_TO_SCENE);
     cloud?.place(padOrigin, axes, M_TO_SCENE);
     // Arms, tail masts and igniter sparks: a function of the mission time only (pad.ts).
     padModel?.animate(s.t);
+    // The sea patch: on its center, turning with Earth, with the waves of this instant (ocean.ts).
+    seaAxes = null;
+    if (ocean && seaC) {
+      const f = seaFrame(seaC);
+      seaAxes = { east: rotateZ(f.east, earthTurn), north: rotateZ(f.north, earthTurn), up: rotateZ(f.up, earthTurn) };
+      seaOrigin.copy(bodies.earth.position).addScaledVector(vx.set(seaAxes.up.x, seaAxes.up.y, seaAxes.up.z), R_EARTH * KM_TO_SCENE);
+      ocean.place(seaOrigin, seaAxes, M_TO_SCENE);
+      ocean.update(s.t, waveOffset(seaC, waveOrigin(s)));
+      bodies.setOceanFrame(f.east, f.north, f.up);
+    }
     // Synchronous rotation: the Moon's near side (longitude 0 of its map, local +x)
     // always faces Earth. Libration is ignored.
     bodies.moon.rotation.z = Math.atan2(bodies.earth.position.y - bodies.moon.position.y, bodies.earth.position.x - bodies.moon.position.x);
     bodies.eiRing.position.copy(bodies.earth.position);
     bodies.soiRing.position.copy(bodies.moon.position);
-    atmosphere?.update(bodies.earth.position, bodies.moon.position, sun.position, padUp.set(axes.up.x, axes.up.y, axes.up.z));
     worldToScene(ZERO, s.t, frame, bodies.moonOrbit.position);
     // The lunar orbit is an ellipse that depends on the phase: rebuilt if the ephemeris changes.
     if (eph !== orbitEph) {
@@ -784,7 +899,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     // In the rotating frame the Moon barely moves: its orbit adds nothing.
     // With the spacecraft camera the orbital plane is seen edge-on and the lunar orbit and the
     // sphere of influence were just a line on the horizon: hidden there, and from the pad camera.
-    const shipCamera3d = is3d && (camera.mode === 'ship' || camera.mode === 'pad');
+    const shipCamera3d = is3d && (camera.mode === 'ship' || camera.mode === 'pad' || camera.mode === 'splash');
     bodies.moonOrbit.visible = !rotating && !shipCamera3d;
     bodies.soiRing.visible = !shipCamera3d;
 
@@ -839,12 +954,34 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const enginesKey = engines.join(',');
     const iconKey = `${cfg.srbSeparated}${cfg.lasJettisoned}${cfg.coreSeparated}${cfg.icpsSeparated}${cfg.cmSeparated}|${enginesKey}`;
     let shipLengthM = 0;
+    // Afloat, the side the capsule leaned to under the mains (east, north): the physics keeps it in
+    // the pitch axis (body +Y lies across it).
+    let lean: [number, number] = [0, 1];
+    const afloat = s.descent?.fixed && s.record.splash && seaAxes && ocean ? { splashT: s.record.splash.t, a: seaAxes, phases: ocean.phases } : null;
     if (model) {
       shipLengthM = model.update(cfg, engines, anchorBase);
       worldToScene(s.ship.r, s.t, frame, model.group.position);
+      physicsPoint.copy(model.group.position);
       orient(model.group, heading, shipBelly);
       // Always at real scale; when it is smaller than a few pixels, the HTML layer marks it with a dot.
       model.group.scale.setScalar(M_TO_SCENE);
+      if (afloat) {
+        // The capsule rides the waves (splash.ts): the physics leaves it upright at sea level.
+        const a = afloat.a;
+        const side = cross(displayDir(s.attitude.pitchAxis), a.up);
+        const le = dot(side, a.east);
+        const ln = dot(side, a.north);
+        const ll = Math.hypot(le, ln);
+        if (ll > 1e-6) lean = [le / ll, ln / ll];
+        const pose = floatPose({ t: s.t, splashT: afloat.splashT, mass: totalMass(s.vehicle, s.propulsion.prop), phases: afloat.phases, lean });
+        model.group.position.addScaledVector(vx.set(a.up.x, a.up.y, a.up.z), pose.lift * M_TO_SCENE);
+        orient(model.group, add(add(scale(a.east, pose.axis[0]), scale(a.north, pose.axis[1])), scale(a.up, pose.axis[2])), shipBelly);
+        // The water's plane under the capsule (it floats at the patch's center).
+        const w = seaSurface(0, 0, afloat.phases);
+        const n = normalize(sub(a.up, add(scale(a.east, w.slopeE), scale(a.north, w.slopeN))));
+        waterPlane.setFromNormalAndCoplanarPoint(vy.set(n.x, n.y, n.z), vz.copy(physicsPoint).addScaledVector(vx, w.height * M_TO_SCENE));
+      }
+      clipHull(afloat !== null);
     } else if (iconKey !== lastIconKey) {
       overlay.setShipIcon(vehicleIconSvg(cfg, engines));
     }
@@ -866,9 +1003,18 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const ds = s.descent;
     model?.setBay(!ds || ds.fbcT === null || s.t < ds.fbcT, !ds || ds.mainT === null || s.t < ds.mainT);
     debrisModels?.setHeat(charOf(s.entry?.heat ?? 0));
-    // --- Parachutes (pure: parachutes.ts), placed on the capsule below ---
-    const chuteIn = chutes && model && cfg.cmSeparated ? parachuteInput(s, frameAngle ? rotateZ(heading, frameAngle) : heading) : null;
+    // --- Parachutes (pure: parachutes.ts), placed on the capsule below; afloat, on the waves ---
+    const waterHeight = ocean ? (e: number, n: number): number => seaSurface(e, n, ocean.phases).height : undefined;
+    const chuteIn = chutes && model && cfg.cmSeparated ? parachuteInput(s, frameAngle ? rotateZ(heading, frameAngle) : heading, waterHeight) : null;
     const chuteLook = chuteIn ? parachuteLook(chuteIn) : null;
+    // --- The splash and the bags (pure: splash.ts) ---
+    if (splash) {
+      if (afloat && ocean) {
+        splash.group.position.copy(ocean.mesh.position);
+        splash.group.quaternion.copy(ocean.mesh.quaternion);
+      }
+      splash.update(s.t, afloat ? afloat.splashT : null, afloat ? afloat.phases : [], lean, bagLooks(s.t, s.descent?.bagsAt ?? null));
+    }
 
     // --- Jettisoned parts ---
     if (debrisModels) {
@@ -903,9 +1049,10 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     if (is3d) {
       const shipPxNow = (shipLengthM * M_TO_SCENE * Math.min(width, height)) / 2 / viewRadiusScene;
       rig.setZoomSpeed(camera.mode === 'ship' ? shipZoomSpeed(shipPxNow) : 1);
-      // Pad camera: on the ground by the pad, with the local vertical up, looking a bit below the
-      // vehicle's center so the ground under it shows; it follows the rocket as it climbs.
-      if (padWeight > 0) {
+      const splashView = fixedKind === 'splash' && seaC !== null && seaAxes !== null;
+      if (padWeight > 0 && fixedKind === 'pad') {
+        // Pad camera: on the ground by the pad, with the local vertical up, looking a bit below the
+        // vehicle's center so the ground under it shows; it follows the rocket as it climbs.
         enuToScene(padCameraEye(), fixedEye);
         const lengthM = vehicleExtent(cfg).length;
         fixedTarget.set(shipDir.x, shipDir.y, shipDir.z).multiplyScalar(-0.15 * lengthM * M_TO_SCENE);
@@ -915,6 +1062,24 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
           const d = fixedEye.distanceTo(fixedTarget) / M_TO_SCENE;
           rig.setFixedFov(1.6 * THREE.MathUtils.radToDeg(2 * Math.atan(lengthM / 2 / d)));
           padFovPending = false;
+        }
+        const w = padWeight * padWeight * (3 - 2 * padWeight);
+        rig.setFixedView(fixedView, w);
+      } else if (padWeight > 0 && splashView && seaC && seaAxes) {
+        // Splashdown camera: above the water by the splashdown point, with the local vertical up; it
+        // follows the capsule (and its canopies) down, and frames it afloat. Its place comes from the
+        // Sun at the nominal splashdown, so it does not drift.
+        seaToScene(splashCameraEye(seaC, s.params.nominal.splashdownMet ?? s.t), fixedEye);
+        fixedTarget.copy(model ? model.group.position : physicsPoint).add(vz.set(chuteFocus.x, chuteFocus.y, chuteFocus.z).multiplyScalar(KM_TO_SCENE));
+        fixedUp.set(seaAxes.up.x, seaAxes.up.y, seaAxes.up.z);
+        const splashT = s.record.splash?.t;
+        const onWater = splashT !== undefined && s.t - splashT < Math.max(...ON_WATER.sink);
+        const frameKey = chuteSpan > 0 ? `chutes${chuteSpan}` : s.descent?.fixed ? (onWater ? 'mains' : 'afloat') : 'none';
+        if (frameKey !== splashFrameKey) {
+          const heightM = chuteSpan > 0 ? SPLASH_FRAME.chutes * chuteSpan : onWater ? SPLASH_FRAME.mains : SPLASH_FRAME.afloat;
+          const d = fixedEye.distanceTo(fixedTarget) / M_TO_SCENE;
+          rig.setFixedFov(THREE.MathUtils.radToDeg(2 * Math.atan(heightM / 2 / d)));
+          splashFrameKey = frameKey;
         }
         const w = padWeight * padWeight * (3 - 2 * padWeight);
         rig.setFixedView(fixedView, w);
@@ -930,10 +1095,34 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
             keepOutside(position, bodies.earth.position, R_EARTH * KM_TO_SCENE);
             keepOutside(position, bodies.moon.position, R_MOON * KM_TO_SCENE);
             keepAboveGround(position);
+            keepAboveSea(position);
           }
         : undefined,
     );
     rig.camera.updateMatrixWorld();
+    // Earth's mesh: its pole on the sea patch while the camera is near it (and the patch drawn), on the
+    // pad otherwise; the atmosphere bounds the mesh's sag by the angle from that pole.
+    let seaMesh = false;
+    if (is3d) {
+      starEye.copy(rig.camera.position).sub(bodies.earth.position).divideScalar(KM_TO_SCENE);
+      const meshPole = earthMeshPole(seaC, rotateZ({ x: starEye.x, y: starEye.y, z: starEye.z }, -earthTurn));
+      seaMesh = meshPole.sea;
+      if (seaMesh) {
+        meshQ.setFromUnitVectors(Y3, poleV.set(meshPole.pole.x, meshPole.pole.y, meshPole.pole.z));
+        bodies.earth.quaternion.copy(turnQ).multiply(meshQ);
+        bodies.setMeshCenter(meshQ, OCEAN_RADIUS_M / 1000);
+      } else {
+        bodies.earth.quaternion.copy(turnQ);
+        bodies.setMeshCenter(identityQ, GROUND_RADIUS_M / 1000);
+      }
+      const meshUp = rotateZ(meshPole.pole, earthTurn);
+      atmosphere?.update(bodies.earth.position, bodies.moon.position, sun.position, padUp.set(meshUp.x, meshUp.y, meshUp.z));
+      ocean?.setVisible(seaMesh);
+      if (ground) ground.mesh.visible = !seaMesh;
+      // The droplets' size: pixels per meter at unit depth.
+      if (splash && rig.camera instanceof THREE.PerspectiveCamera)
+        splash.setScale((height * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(rig.camera.fov) / 2)));
+    }
     const pxPerScene = Math.min(width, height) / 2 / viewRadiusScene;
     const es = getLocale() === 'es';
     overlay.update(rig.camera, width, height, frame, {
@@ -972,7 +1161,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const padDistance = cam.position.distanceTo(padOrigin);
     // The pad is drawn only near the camera, in the precise pass; meanwhile the ground leaves the
     // flame trench open for it (in the main pass too, so the trench shows through the ground).
-    const padNear = padModel !== null && cam instanceof THREE.PerspectiveCamera && padDistance < reach;
+    const padNear = padModel !== null && cam instanceof THREE.PerspectiveCamera && padDistance < reach && !seaMesh;
     ground?.setTrench(padNear);
     const shipDistance = model ? cam.position.distanceTo(model.group.position) : Infinity;
     const shipNear = cam instanceof THREE.PerspectiveCamera && shipDistance < reach;
@@ -983,7 +1172,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       if (padDistance < CLOUD_DRAW_KM * KM_TO_SCENE) cloud.update(s.t, riseFromTrail(s.trail, tip, eph), cam.position, sun.position);
       else cloud.mesh.visible = false;
     }
-    if (chutes) chutes.update(chuteLook, { center: model ? model.group.position : smCenter, angle: frameAngle });
+    // The parachutes hang from the physics' point (afloat, the cut mains lie around it, not on the riding capsule).
+    if (chutes) chutes.update(chuteLook, { center: model ? physicsPoint : smCenter, angle: frameAngle });
     plasma?.update(look, smLook, { center: model ? model.group.position : smCenter, quaternion: model ? model.group.quaternion : identityQ, camera: cam.position, angle: frameAngle, smCenter: smLook ? smCenter : null });
     for (const o of fx) fxScene.add(o);
     cloud?.setSplit(precise ? 'far' : 'all', preciseFar);
@@ -1004,6 +1194,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
         // Far from the camera: the spacecraft and its parts with the scene's camera and depth.
         earthDepth.visible = false;
         if (ground) ground.depth.visible = false;
+        if (ocean) ocean.depth.visible = false;
         model.group.visible = true;
         debrisGroup.visible = true;
         renderer.render(shipScene, cam);
@@ -1019,7 +1210,13 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
         if (ground) {
           ground.depth.matrix.copy(ground.mesh.matrixWorld);
           ground.depth.matrixWorldNeedsUpdate = true;
-          ground.depth.visible = true;
+          ground.depth.visible = !seaMesh;
+        }
+        // The sea hides the capsule's hull below the waterline at the same precision.
+        if (ocean) {
+          ocean.depth.matrix.copy(ocean.mesh.matrixWorld);
+          ocean.depth.matrixWorldNeedsUpdate = true;
+          ocean.depth.visible = seaMesh;
         }
         model.group.visible = shipNear;
         debrisGroup.visible = shipNear;
@@ -1051,6 +1248,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       cloud?.dispose();
       plasma?.dispose();
       chutes?.dispose();
+      ocean?.dispose();
+      splash?.dispose();
       atmosphere?.dispose();
       stars.dispose();
       model?.dispose();

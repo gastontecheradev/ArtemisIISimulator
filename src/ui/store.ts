@@ -116,8 +116,8 @@ const pick = <T extends string>(key: string, options: readonly T[], fallback: T)
   return options.includes(v as T) ? (v as T) : fallback;
 };
 
-/** 3D camera modes, in the order of the toolbar and of the keys 1–6. */
-export const CAMERA_MODES: readonly CameraMode[] = ['auto', 'overview', 'ship', 'earth', 'moon', 'pad'];
+/** 3D camera modes, in the order of the toolbar and of the keys 1–7. */
+export const CAMERA_MODES: readonly CameraMode[] = ['auto', 'overview', 'ship', 'earth', 'moon', 'pad', 'splash'];
 
 /** Settings shared by both views, plus each one's camera. */
 export interface ViewState {
@@ -125,7 +125,7 @@ export interface ViewState {
   readonly camera: Readonly<Record<ViewDim, CameraMode>>;
 }
 
-// Also via URL: ?cam3d=earth (or pad, the pad camera), ?map=inertial (2D map only).
+// Also via URL: ?cam3d=earth (or pad, the pad camera, or splash, the splashdown camera), ?map=inertial (2D map only).
 const view = createValue<ViewState>({
   mapFrame: pick('map', ['inertial', 'rotating'] as const, 'rotating'),
   camera: { '2d': 'overview', '3d': pick('cam3d', CAMERA_MODES, 'auto'), inset: 'earth' },

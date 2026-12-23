@@ -158,7 +158,7 @@ export function TrajectoryView({ onCredits, onTutorial, onGuides, onPanel }: { o
           <Group title={phone ? undefined : t('vw.camera')} options={CAMERA_MODES.map((id) => ({ id, label: t(`cam.${id}`) }))} value={view.camera['3d']} onChange={(mode) => setCamera('3d', mode)} press="cam" />
         </div>
         <div className="legend">
-          <span className="hint">{t(effectiveCameraMode(view.camera['3d'], s.t) === 'pad' ? 'vw.hintPad' : 'vw.hint3d')}</span>
+          <span className="hint">{t(['pad', 'splash'].includes(effectiveCameraMode(view.camera['3d'], s.t, s.descent)) ? 'vw.hintPad' : 'vw.hint3d')}</span>
         </div>
       </section>
       <div className="legend legend-colors">

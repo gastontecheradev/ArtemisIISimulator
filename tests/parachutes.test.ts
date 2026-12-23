@@ -80,6 +80,11 @@ describe('paracaídas en 3D (render/parachutes.ts)', () => {
   at('mainEarly', MAINS_MET + 0.3);
   at('mainCutDrogues', MAINS_MET + 6);
   at('mainOpen', MAINS_MET + 40);
+  // Afloat: the mains cut at the splashdown, falling, on the water and gone.
+  const SPLASH_MET = P.nominal.splashdownMet ?? NaN;
+  at('splash5', SPLASH_MET + 5);
+  at('afloat40', SPLASH_MET + 40);
+  at('afloat10m', SPLASH_MET + 600);
 
   it('el diámetro sigue al CdS de la física en cada etapa y en las rampas', () => {
     for (const kind of ['DROGUE', 'MAIN'] as const) {
@@ -239,6 +244,51 @@ describe('paracaídas en 3D (render/parachutes.ts)', () => {
       expect(distance(c.attach, b[i].attach)).toBeLessThan(1e-3);
       expect(Math.abs(c.profile[0][0] - b[i].profile[0][0])).toBeLessThan(1e-6);
     });
+  });
+
+  it('los principales cortados al tocar el agua caen, se apoyan en el mar y se hunden', () => {
+    const splashT = snap.get('afloat40')!.record.splash!.t;
+    const seaOf = (s: SimState): NonNullable<ParachuteInput['sea']> => {
+      const input = parachuteInput(s)!;
+      expect(input.sea).toBeDefined();
+      expect(input.sea!.splashT).toBe(splashT);
+      return input.sea!;
+    };
+    // Falling, 5 s after: the three mains (and their pilots) straight above the water, collapsing.
+    const falling = lookOf(snap.get('splash5')!);
+    const up = seaOf(snap.get('splash5')!).up;
+    const mainsFalling = falling.filter((c) => c.kind === 'MAIN');
+    expect(mainsFalling.length).toBe(3);
+    expect(falling.filter((c) => c.kind === 'PILOT').length).toBe(3);
+    for (const c of mainsFalling) {
+      expect(c.released).toBe(true);
+      expect(angleBetween(c.axis, up)).toBeLessThan(1e-9);
+      expect(dot(c.skirt, up)).toBeGreaterThan(5);
+      expect(dot(c.skirt, up)).toBeLessThan(70);
+      // Its lines never go under the water.
+      expect(dot(c.confluence, up)).toBeGreaterThanOrEqual(0);
+      expect(dot(c.attach, up)).toBeGreaterThanOrEqual(0);
+    }
+    // On the water, 40 s after: low domes spread around the capsule, without pilots.
+    const lying = lookOf(snap.get('afloat40')!);
+    const mainsLying = lying.filter((c) => c.kind === 'MAIN');
+    expect(mainsLying.length).toBe(3);
+    expect(lying.some((c) => c.kind === 'PILOT')).toBe(false);
+    for (const c of mainsLying) {
+      expect(Math.abs(dot(c.skirt, up))).toBeLessThan(1);
+      const top = c.profile[c.profile.length - 1][1];
+      expect(top).toBeLessThan(1.5);
+      const widest = Math.max(...c.profile.map(([r]) => r));
+      expect(2 * widest).toBeGreaterThan(0.5 * RAY17.MAIN.projected);
+      // Clear of the capsule, around it.
+      const horizontal = length(sub(c.skirt, scale(up, dot(c.skirt, up))));
+      expect(horizontal).toBeGreaterThan(widest);
+      expect(horizontal).toBeLessThan(40);
+    }
+    // Sunk in under 10 min ([CPAS26]).
+    expect(lookOf(snap.get('afloat10m')!).filter((c) => c.kind === 'MAIN').length).toBe(0);
+    // Deterministic.
+    expect(parachuteLook(parachuteInput(snap.get('afloat40')!)!)).toEqual(parachuteLook(parachuteInput(snap.get('afloat40')!)!));
   });
 
   it('el encuadre de la cámara de la nave sigue al descenso', () => {
