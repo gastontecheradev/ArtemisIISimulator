@@ -44,5 +44,9 @@ export const rotateAbout = (a: Vec3, axis: Vec3, angle: number): Vec3 => {
   const w = cross(axis, a);
   return { x: a.x * c + w.x * s + axis.x * k, y: a.y * c + w.y * s + axis.y * k, z: a.z * c + w.z * s + axis.z * k };
 };
-/** Angle (rad) between two unit vectors. */
-export const angleBetween = (a: Vec3, b: Vec3): number => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+/**
+ * Angle (rad) between two vectors. atan2(|a×b|, a·b) rather than acos(a·b): acos cannot resolve
+ * small angles (the double just below 1 already gives 1.5e-8 rad), so nearly parallel vectors read
+ * as 0 or ≥1.5e-8 depending on the last bit of the dot product.
+ */
+export const angleBetween = (a: Vec3, b: Vec3): number => Math.atan2(length(cross(a, b)), dot(a, b));
