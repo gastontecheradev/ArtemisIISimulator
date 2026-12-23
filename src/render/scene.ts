@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { cruiseSense, runningEngines } from '../sim/advance';
 import { sunDirection } from '../sim/bodies';
 import { EARTH_ROTATION_IN_PLANE, MOON_SOI, R_EARTH, R_MOON } from '../sim/constants';
+import { airVelocity } from '../sim/atmosphere';
 import { formatMet } from '../sim/format';
 import { getLocale, tr } from '../sim/i18n';
 import { Vec3, ZERO, add, angleBetween, cross, dot, length, normalize, rotateAbout, rotateZ, scale, sub } from '../sim/math/vec3';
@@ -19,7 +20,9 @@ import { createOverlay } from './markers';
 import { createPadModel } from './pad';
 import { createPadCloud, riseFromTrail } from './padCloud';
 import { createPadGround, liftAboveGround, padAxes, padCameraEye } from './padGround';
+import { createParachutes, descentSpan, parachuteInput, parachuteLook, towedAxis, trailDirection } from './parachutes';
 import { createGroundLayout } from './padLayout';
+import { SmLook, charOf, createPlasma, plasmaInput, plasmaLook, smPlasmaLook } from './plasma';
 import { createStars } from './stars';
 import { createTrails } from './trails';
 import { PAD_ANCHOR_STATION, createDebrisModels, createVehicleModel, debrisLength, vehicleExtent, vehicleIconSvg } from './vehicle';
@@ -227,15 +230,23 @@ function turnToward(from: Vec3, to: Vec3, k: number): Vec3 {
 /** Spacecraft close-up in 3D: fits entirely at real scale. */
 const closeRadius = (cfg: VehicleConfig): number => Math.max(0.006, (vehicleExtent(cfg).length * 0.72) / 1000);
 
+/**
+ * Under parachutes the spacecraft camera frames the capsule and its canopies: a half-height of this
+ * fraction of the span along the risers (descentSpan in parachutes.ts), centered this fraction of it
+ * up the risers. The camera sees them from the side, across the screen. Drawing choices.
+ */
+const CHUTE_FRAME = 0.6;
+const CHUTE_FOCUS = 0.48;
+
 /** Default visible half-height (km) for each 3D camera mode. */
-function defaultRadius(mode: FixedMode, rotating: boolean, cfg: VehicleConfig): number {
+function defaultRadius(mode: FixedMode, rotating: boolean, cfg: VehicleConfig, chuteSpan = 0): number {
   switch (mode) {
     case 'overview':
       return rotating ? 290000 : 470000;
     // The pad camera does not orbit: this only sets up the orbit camera it hands over to.
     case 'ship':
     case 'pad':
-      return closeRadius(cfg);
+      return Math.max(closeRadius(cfg), (CHUTE_FRAME * chuteSpan) / 1000);
     // Bodies at real scale in 3D: framings of about three times their radius plus low orbit.
     case 'earth':
       return 22000;
@@ -343,6 +354,9 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   // In 3D the stars fade where the sky is bright (the same air as the atmosphere).
   const stars = createStars(cssVar(container, '--c-label'), undefined, atmosphere?.haze ?? null);
   const starEye = new THREE.Vector3();
+  const smCenter = new THREE.Vector3();
+  const shieldGlow = new THREE.Color(0, 0, 0);
+  const identityQ = new THREE.Quaternion();
   /** The pad's vertical in the scene (the atmosphere bounds the Earth mesh's sag by the angle from it). */
   const padUp = new THREE.Vector3();
   // What the pad's ground is made of (padLayout.ts), with the colors of the photo of the pad: only in 3D.
@@ -401,6 +415,25 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   const smoke = { steam: cssVar(container, '--c-smoke-steam'), tan: cssVar(container, '--c-smoke-tan') };
   const wake = is3d ? createWake(smoke) : null;
   const cloud = is3d ? createPadCloud(smoke) : null;
+  // The entry's plasma (plasma.ts), with the four colors of the EFT‑1 illustration: only in 3D.
+  const plasma = is3d
+    ? createPlasma({
+        core: cssVar(container, '--c-plasma-core'),
+        glow: cssVar(container, '--c-plasma-glow'),
+        rim: cssVar(container, '--c-plasma-rim'),
+        spark: cssVar(container, '--c-plasma-spark'),
+      })
+    : null;
+  // The descent's parachutes (parachutes.ts), with the colors of the photos: only in 3D, in the
+  // spacecraft's pass (they hang 30–80 m from the capsule).
+  const chutes = is3d
+    ? createParachutes({
+        orange: cssVar(container, '--c-chute-orange'),
+        white: cssVar(container, '--c-chute-white'),
+        drogue: cssVar(container, '--c-chute-drogue'),
+        line: cssVar(container, '--c-chute-line'),
+      })
+    : null;
   // Soft transparent things, drawn in two halves by distance (depthSplit.ts): what lies beyond the
   // precise pass's reach after the scene, the rest in that pass after the pad and the spacecraft, so
   // the tower no longer paints over the smoke in front of it. Among them, the cloud before the wake
@@ -415,6 +448,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     wake.mesh.renderOrder = -0.1;
     fx.push(wake.mesh);
   }
+  // The plasma after them: additive (its debris, dark, just before its glow), after the opaque capsule.
+  if (plasma) fx.push(...plasma.meshes);
   if (atmosphere) scene.add(atmosphere.mesh);
   // The spacecraft and its parts are drawn in a pass of their own, after the scene and with
   // its depth: the same Sun plus a dim fill from the camera, so the side in shadow still shows
@@ -425,6 +460,9 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
   shipScene.add(shipSun, shipFill, new THREE.AmbientLight(0xffffff, 0.16), debrisGroup);
   if (model) shipScene.add(model.group);
   if (padModel) shipScene.add(padModel.group);
+  // The plasma's glow on the capsule (always present, dark without plasma: no shader recompiles).
+  if (plasma) shipScene.add(...plasma.lights);
+  if (chutes) shipScene.add(chutes.group);
   // Near the spacecraft (or the pad) that pass uses its own far plane (see SHIP_DEPTH_KM), and Earth
   // only writes its depth there, so the ground still hides what is under it (the flames on the pad).
   // The pad's ground writes its depth there too, at the same precision as the spacecraft.
@@ -478,6 +516,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     rig.resize(width, height);
     trails.setResolution(width, height);
     wake?.setResolution(height);
+    plasma?.setResolution(height);
     lastCameraKey = '';
   };
   const observer = new ResizeObserver(resize);
@@ -551,8 +590,20 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     const rotating = deps.getSettings().frame === 'rotating';
     const f: ViewFrame = { eph, rotating, origin: ZERO };
     const up = normalize(sub(toDisplayFrame(s.ship.r, s.t, f), toDisplayFrame(body, s.t, f)));
-    const side = normalize(cross(Z, up));
-    const d = add(add(scale(side, -0.72), scale(Z, 0.62)), scale(up, 0.3));
+    let d: Vec3;
+    if (descentSpan(s.descent, s.t) > 0) {
+      // Under parachutes, across the risers (they lie along the screen, the capsule on the left) and a
+      // little below them, so the canopies' mouths show, as in NASA's photo of the mains.
+      const e = eph.earth(s.t);
+      const trail = trailDirection(sub(s.ship.v, airVelocity(s.ship.r, e)), normalize(sub(s.ship.r, e.r)));
+      const along = rotating ? rotateZ(trail, -eph.moonAngle(s.t)) : trail;
+      const across = cross(Z, along);
+      const side = length(across) > 1e-6 ? normalize(across) : normalize(cross(Z, up));
+      d = add(add(scale(side, -0.74), scale(Z, 0.6)), scale(along, -0.3));
+    } else {
+      const side = normalize(cross(Z, up));
+      d = add(add(scale(side, -0.72), scale(Z, 0.62)), scale(up, 0.3));
+    }
     const dist = pos.length();
     pos.set(d.x, d.y, d.z).setLength(dist);
   };
@@ -648,7 +699,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       }
     } else {
       const mode = effectiveCameraMode(settings.cameraMode, s.t);
-      const radius = defaultRadius(mode, rotating, s.vehicle);
+      const radius = defaultRadius(mode, rotating, s.vehicle, descentSpan(s.descent, s.t));
       camera = { mode, radius };
       const cameraKey = `${settings.cameraMode}|${mode}|${radius}|${settings.frame}`;
       if (cameraKey !== lastCameraKey) {
@@ -683,13 +734,17 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     // (the simulated point), so on the pad it rests on the support posts; the camera looks at its center.
     const anchorBase = !cfg.coreSeparated;
     const shipCenterKm = anchorBase ? (vehicleExtent(cfg).center - PAD_ANCHOR_STATION) / 1000 : 0;
+    // Under parachutes the spacecraft camera looks a bit up the risers, at the capsule and its canopies.
+    const chuteSpan = is3d ? descentSpan(s.descent, s.t) : 0;
+    const chuteFocus = chuteSpan > 0 ? scale(displayDir(trailDirection(sub(s.ship.v, airVelocity(s.ship.r, earth)), normalize(sub(s.ship.r, earth.r)))), (CHUTE_FOCUS * chuteSpan) / 1000) : ZERO;
     const focus = (): Vec3 => {
       if (isMap) {
         const pan = rig.getPan();
         const body = mapFollow === 'earth' ? toDisplayFrame(earth.r, s.t, base) : mapFollow === 'moon' ? toDisplayFrame(moon.r, s.t, base) : ZERO;
         return { x: body.x + mapCenter.x + pan.x, y: body.y + mapCenter.y + pan.y, z: 0 };
       }
-      if (camera.mode === 'ship' || camera.mode === 'pad') return add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm));
+      if (camera.mode === 'ship') return add(add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm)), chuteFocus);
+      if (camera.mode === 'pad') return add(toDisplayFrame(s.ship.r, s.t, base), scale(shipDir, shipCenterKm));
       if (camera.mode === 'earth') return toDisplayFrame(earth.r, s.t, base);
       if (camera.mode === 'moon') return toDisplayFrame(moon.r, s.t, base);
       return rotating ? scale(add(toDisplayFrame(earth.r, s.t, base), toDisplayFrame(moon.r, s.t, base)), 0.5) : ZERO;
@@ -798,6 +853,23 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
     if (lastEngines !== enginesKey && engines.some((e) => !lastEngines.split(',').includes(e)) && frameCount > 1) overlay.flash();
     lastEngines = enginesKey;
 
+    // --- Entry plasma (pure: plasma.ts), drawn below once the camera is placed ---
+    // The capsule's axis as drawn, back in inertial axes (the 3D view is inertial: the angle is 0).
+    const plasmaIn = model && cfg.cmSeparated ? plasmaInput(s, frameAngle ? rotateZ(heading, frameAngle) : heading) : null;
+    const look = plasmaIn ? plasmaLook(plasmaIn) : null;
+    const smDebris = plasma ? s.debris.find((b) => b.kind === 'SM') : undefined;
+    const smLook: SmLook | null = smDebris ? smPlasmaLook(smDebris.ship, eph.earth(smDebris.t)) : null;
+    if (smDebris && smLook) worldToScene(smDebris.ship.r, smDebris.t, frame, smCenter);
+    model?.setHeat(look?.char ?? 0, plasma ? plasma.shieldGlow(look?.intensity ?? 0, shieldGlow) : shieldGlow.setRGB(0, 0, 0));
+    // The descent: the forward bay cover until it goes (then the parachute bay), the main packs until
+    // the mains come out, and the jettisoned cover with the capsule's char.
+    const ds = s.descent;
+    model?.setBay(!ds || ds.fbcT === null || s.t < ds.fbcT, !ds || ds.mainT === null || s.t < ds.mainT);
+    debrisModels?.setHeat(charOf(s.entry?.heat ?? 0));
+    // --- Parachutes (pure: parachutes.ts), placed on the capsule below ---
+    const chuteIn = chutes && model && cfg.cmSeparated ? parachuteInput(s, frameAngle ? rotateZ(heading, frameAngle) : heading) : null;
+    const chuteLook = chuteIn ? parachuteLook(chuteIn) : null;
+
     // --- Jettisoned parts ---
     if (debrisModels) {
       const alive = new Set(s.debris.map((b) => b.id));
@@ -809,8 +881,15 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
           debrisGroup.add(g);
         }
         worldToScene(b.ship.r, b.t, frame, g.position);
-        orient(g, displayDir(b.dir));
+        // The jettisoned cover turns its top to the parachutes that tow it.
+        const bdir =
+          b.kind === 'FBC'
+            ? towedAxis(b.dir, trailDirection(sub(b.ship.v, airVelocity(b.ship.r, eph.earth(b.t))), normalize(sub(b.ship.r, eph.earth(b.t).r))), b.since, s.t)
+            : b.dir;
+        orient(g, displayDir(bdir));
         g.scale.setScalar(M_TO_SCENE);
+        // Below its breakup altitude the service module is only its burning fragments (plasma.ts).
+        g.visible = !(b === smDebris && smLook?.broken);
       }
     }
 
@@ -904,9 +983,12 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       if (padDistance < CLOUD_DRAW_KM * KM_TO_SCENE) cloud.update(s.t, riseFromTrail(s.trail, tip, eph), cam.position, sun.position);
       else cloud.mesh.visible = false;
     }
+    if (chutes) chutes.update(chuteLook, { center: model ? model.group.position : smCenter, angle: frameAngle });
+    plasma?.update(look, smLook, { center: model ? model.group.position : smCenter, quaternion: model ? model.group.quaternion : identityQ, camera: cam.position, angle: frameAngle, smCenter: smLook ? smCenter : null });
     for (const o of fx) fxScene.add(o);
     cloud?.setSplit(precise ? 'far' : 'all', preciseFar);
     wake?.setSplit(precise ? 'far' : 'all', preciseFar);
+    plasma?.setSplit(precise ? 'far' : 'all', preciseFar);
     renderer.clear();
     // The camera relative to Earth's center, in km, for the sky brightness behind each star.
     stars.render(renderer, cam, width / height, frameAngle, atmosphere ? starEye.copy(cam.position).sub(bodies.earth.position).divideScalar(KM_TO_SCENE) : undefined);
@@ -946,6 +1028,7 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
         for (const o of fx) shipScene.add(o);
         cloud?.setSplit('near', preciseFar);
         wake?.setSplit('near', preciseFar);
+        plasma?.setSplit('near', preciseFar);
         renderer.clearDepth();
         renderer.render(shipScene, shipCamera);
       }
@@ -966,6 +1049,8 @@ export function createTrajectoryView(container: HTMLElement, dim: ViewDim, deps:
       trails.dispose();
       wake?.dispose();
       cloud?.dispose();
+      plasma?.dispose();
+      chutes?.dispose();
       atmosphere?.dispose();
       stars.dispose();
       model?.dispose();

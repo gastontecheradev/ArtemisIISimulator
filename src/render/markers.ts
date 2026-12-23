@@ -186,12 +186,12 @@ export function createOverlay(root: HTMLElement): Overlay {
         }
         worldToScene(item.ship.r, item.t, frame, v);
         const q = project(camera, w, h);
-        // In 3D the model is at real scale: if it looks smaller than a few pixels, a dot.
-        // In 2D the icons are not at map scale: while the part is in the same
-        // place as the spacecraft, its icon would surround it (the service module fairings
-        // around the capsule); until they separate on screen, a dot.
+        // In 3D the model is at real scale (the descent's parachutes too, parachutes.ts): if it looks
+        // smaller than a few pixels, a dot. In 2D the icons are not at map scale: while the part is in
+        // the same place as the spacecraft, its icon would surround it (the service module fairings
+        // around the capsule); until they separate on screen, a dot. The descent's parts have no 2D icon.
         const overlapping = a.showIcons && Math.hypot(q.x - p.x, q.y - p.y) < shipRadius + (debrisRadius.get(item.id) ?? 0);
-        const dot = overlapping || !debrisHasIcon(item.kind) || (!a.showIcons && px < MIN_VISIBLE_RADIUS_PX);
+        const dot = a.showIcons ? overlapping || !debrisHasIcon(item.kind) : px < MIN_VISIBLE_RADIUS_PX;
         el.classList.toggle('dot', dot);
         put(el, q, dot ? 'translate(-50%, -50%)' : spin(angle), a.showIcons || dot);
       }
