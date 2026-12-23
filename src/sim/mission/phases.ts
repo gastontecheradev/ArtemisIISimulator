@@ -9,7 +9,7 @@ export type Phase =
   | 'TRANSITO_IDA' // E9 → lunar sphere of influence
   | 'SOBREVUELO' // inside the lunar sphere of influence
   | 'REGRESO' // exit from the sphere of influence → EI
-  | 'ENTRADA'; // E14: end of the physics
+  | 'ENTRADA'; // E14 on: entry, parachutes and afloat until the final shutdown
 
 /** Short label of each phase in the current language. */
 export const phaseLabel = (p: Phase): string => tr(`phase.${p}`);
@@ -18,7 +18,16 @@ export const phaseLabel = (p: Phase): string => tr(`phase.${p}`);
  * Phase label to show at MET `t`. Before liftoff it is the terminal count: not a phase of its own,
  * because the phase also sets the trail colors and the physics, and on the pad it stays ASCENSO.
  */
-export const displayPhaseLabel = (t: number, p: Phase): string => (t < 0 && p === 'ASCENSO' ? tr('phase.COUNT') : phaseLabel(p));
+/**
+ * Phase shown on the status bar and the screens: the countdown while on the pad, and within the
+ * entry phase the descent (from the forward bay cover mortars) and afloat (from splashdown). They are
+ * labels only: the mission phase stays ENTRADA.
+ */
+export function displayPhaseLabel(t: number, p: Phase, descent?: { readonly fixed: unknown } | null): string {
+  if (t < 0 && p === 'ASCENSO') return tr('phase.COUNT');
+  if (p === 'ENTRADA' && descent) return tr(descent.fixed ? 'phase.AFLOAT' : 'phase.DESCENT');
+  return phaseLabel(p);
+}
 
 const ORDER: readonly Phase[] = [
   'ASCENSO',

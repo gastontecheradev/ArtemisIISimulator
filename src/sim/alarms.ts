@@ -1,4 +1,4 @@
-import { CM_SEP_PROMPT_LEAD_TIME, ENTRY_CORRIDOR } from './constants';
+import { CM_SEP_PROMPT_LEAD_TIME, ENTRY_CORRIDOR, LANDING_ACCURACY } from './constants';
 import { tr } from './i18n';
 import { isPostTli } from './mission/phases';
 import { timeToEntry } from './orbit';
@@ -15,8 +15,10 @@ const TIMED: readonly ManeuverId[] = ['E7', 'E8', 'E9'];
 
 /**
  * Master Alarm conditions active in this state.
- * WARNING (red): predicted impact or reentry, missed burn window.
- * CAUTION (amber): entry outside the corridor, no return, low Δv, loss of signal.
+ * WARNING (red): predicted impact or reentry, missed burn window; in the return, predicted g over
+ * the crew limit, predicted skip-out and predicted landing on land.
+ * CAUTION (amber): entry outside the corridor, no return, low Δv, loss of signal; in the return,
+ * the plasma blackout, a predicted splashdown off target and a failed parachute.
  */
 export function evaluateAlarms(s: SimState): AlarmCondition[] {
   const out: AlarmCondition[] = [];
@@ -59,7 +61,28 @@ export function evaluateAlarms(s: SimState): AlarmCondition[] {
     out.push({ id: 'dv-low', level: 'CAUTION', text: tr('alm.dvLow') });
   }
   if (s.comms.los) {
-    out.push({ id: 'los', level: 'CAUTION', text: tr('alm.los') });
+    // The entry blackout is its own caution: the plasma, not the Moon, cuts the link.
+    if (s.comms.cause === 'PLASMA') out.push({ id: 'blackout', level: 'CAUTION', text: tr('alm.blackout') });
+    else out.push({ id: 'los', level: 'CAUTION', text: tr('alm.los') });
+  }
+  // Entry: the flown plus predicted load against the NASA‑STD‑3001 return-crew curve (before EI, the
+  // forecast's guidance cycle).
+  const f = s.entryForecast;
+  if (s.entry?.guidance.gWarn || f?.gWarn) {
+    out.push({ id: 'g-limit', level: 'WARNING', text: tr('alm.gLimit') });
+  }
+  // The return's forecast (mission/entryForecast.ts): a skip-out hides the others, which would mean nothing.
+  if (f?.skip) {
+    out.push({ id: 'skip', level: 'WARNING', text: tr('alm.skip') });
+  } else if (f) {
+    if (f.water === false) out.push({ id: 'land', level: 'WARNING', text: tr('alm.land') });
+    if (f.targetMiss !== null && f.targetMiss > LANDING_ACCURACY) {
+      out.push({ id: 'landing-miss', level: 'CAUTION', text: tr('alm.landingMiss') });
+    }
+  }
+  // A failed parachute, while the capsule is still coming down.
+  if (s.descent && !s.descent.fixed && s.descent.chutes.some((c) => c.status === 'broken')) {
+    out.push({ id: 'chute-broken', level: 'CAUTION', text: tr('alm.chuteBroken') });
   }
   // With the automatic crew the separation happens on its own further down: no need to warn.
   if (postTli && !s.vehicle.cmSeparated && !s.switches.autoCrew && timeToEntry(s) <= CM_SEP_PROMPT_LEAD_TIME) {

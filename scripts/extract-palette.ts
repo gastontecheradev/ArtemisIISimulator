@@ -100,6 +100,35 @@ const SWATCHES: Swatch[] = [
   { name: 'ground-sand', image: 'launch/ML-1-image-1.jpg', box: [0.082, 0.705, 0.1, 0.72], pick: 'median', note: 'bare sand' },
   { name: 'ground-water', image: 'launch/ML-1-image-1.jpg', box: [0.75, 0.31, 0.9, 0.36], pick: 'median', note: 'sea near the shore' },
   { name: 'ground-road', image: 'launch/ML-1-image-1.jpg', box: [0.915, 0.598, 0.945, 0.612], pick: 'median', note: 'paved service road' },
+  // Entry plasma (stage 5 of the entry plan): NASA published no photo of it from outside, so these
+  // come from the illustration on the cover of the EFT‑1 press kit (2014). The core, by the heat
+  // shield's shoulder; the glow, the plasma just behind it; the rim, where the near wake turns
+  // orange; the sparks, the orange streaks along the wake (their most orange fiftieth, against the
+  // dark sky). A ~3,000 K black body under exposure is the control (docs/plan-entrada-amerizaje.md, §2).
+  { name: 'plasma-core', image: 'entry/plasma.jpg', box: [0.7517, 0.3881, 0.8207, 0.449], pick: 'median', note: 'plasma core, by the shield' },
+  { name: 'plasma-glow', image: 'entry/plasma.jpg', box: [0.5655, 0.3729, 0.6483, 0.4338], pick: 'median', note: 'plasma glow' },
+  { name: 'plasma-rim', image: 'entry/plasma.jpg', box: [0.5379, 0.3653, 0.6207, 0.4262], pick: 'median', note: 'plasma rim and near wake' },
+  { name: 'plasma-spark', image: 'entry/plasma.jpg', box: [0.0414, 0.3577, 0.5793, 0.5023], pick: 'orange', top: 0.02, note: 'sparks in the wake' },
+  // Parachutes (stage 6 of the entry plan). The mains, from NASA's photo of the three mains just
+  // before splashdown (the right canopy, the one most in the sun): the orange stripes (their most
+  // orange quarter) and the white ones (their brightest twelfth). The drogues are light ribbons,
+  // seen against an overcast sky in a frame of the Artemis II broadcast (backlit: their color is
+  // not certain). The lines are light and nearly as pale as the sky around them, so they are drawn
+  // very transparent.
+  { name: 'chute-orange', image: 'entry/main-parachutes.jpg', box: [0.5375, 0.123, 0.6825, 0.246], pick: 'red', top: 0.25, note: 'main parachute, orange stripes' },
+  { name: 'chute-white', image: 'entry/main-parachutes.jpg', box: [0.5375, 0.123, 0.6825, 0.246], pick: 'bright', top: 0.08, note: 'main parachute, white stripes' },
+  { name: 'chute-drogue', image: 'entry/drogue-parachute.jpg', box: [0.555, 0.1, 0.635, 0.17], pick: 'bright', top: 0.25, note: 'drogue parachute ribbons' },
+  { name: 'chute-line', image: 'entry/main-parachutes.jpg', box: [0.455, 0.55, 0.475, 0.59], pick: 'bright', top: 0.1, note: 'suspension lines and risers' },
+  // The sea at the splashdown (stage 7 of the entry plan). From the photo of the splashdown off San
+  // Diego (a screen capture of NASA's page): the sea in front, below the capsule, and the band just
+  // below the horizon (it reflects the sky, lighter); the splash at the capsule (its brightest
+  // thirtieth). From a frame of the broadcast of the capsule afloat: the sea beside it (looking down,
+  // darker) and the uprighting bags (their most orange sixth).
+  { name: 'sea-front', image: 'entry/parachutes.jpg', box: [0.02, 0.86, 0.6, 0.96], pick: 'median', note: 'sea in front' },
+  { name: 'sea-horizon', image: 'entry/parachutes.jpg', box: [0.02, 0.672, 0.6, 0.7], pick: 'median', note: 'sea below the horizon' },
+  { name: 'splash', image: 'entry/parachutes.jpg', box: [0.29, 0.7, 0.33, 0.735], pick: 'bright', top: 0.03, note: 'splash at the capsule' },
+  { name: 'sea-near', image: 'entry/bags-ocean.jpg', box: [0, 0.05, 0.3, 0.6], pick: 'median', note: 'sea beside the capsule afloat' },
+  { name: 'bags', image: 'entry/bags-ocean.jpg', box: [0.31, 0.18, 0.64, 0.5], pick: 'red', top: 0.15, note: 'uprighting bags' },
 ];
 
 const score: Record<Exclude<Criterion, 'median'>, (p: Rgb) => number> = {

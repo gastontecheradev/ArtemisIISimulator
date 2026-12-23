@@ -28,6 +28,8 @@ export interface VehicleConfig {
   readonly icpsSeparated: boolean;
   /** The crew module has already separated from the service module. */
   readonly cmSeparated: boolean;
+  /** Mass the crew module has released during the descent (kg): forward bay cover and parachutes. */
+  readonly cmShed: number;
 }
 
 export const CONFIG_AT_LIFTOFF: VehicleConfig = {
@@ -36,6 +38,7 @@ export const CONFIG_AT_LIFTOFF: VehicleConfig = {
   coreSeparated: false,
   icpsSeparated: false,
   cmSeparated: false,
+  cmShed: 0,
 };
 
 /** Tanks, in the order of the propellant vector carried by the integrator. */
@@ -75,7 +78,7 @@ export const MASS = {
   /** [A2] Service module 15,558 kg with 8,618 kg of usable propellant. */
   smDry: 15_558 - 8_618,
   esmProp: 8_618,
-  /** [A2] Crew module at launch (reaches the water with 9,299 kg). */
+  /** [A2] Crew module at launch ([ORG]: it reaches the water with 9,299 kg, the control of stage 3). */
   cm: 10_387,
   /** ASSUMPTION: capsule RCS propellant (not published). */
   cmProp: 150,
@@ -87,7 +90,7 @@ export const FULL_TANKS: PropLoad = [MASS.srbProp, MASS.coreProp, MASS.icpsProp,
 
 /** Mass of the attached parts, without propellant (kg). */
 export function dryMass(cfg: VehicleConfig): number {
-  let m = MASS.cm;
+  let m = MASS.cm - cfg.cmShed;
   if (!cfg.cmSeparated) m += MASS.smDry;
   if (!cfg.icpsSeparated) m += MASS.icpsDry + MASS.osa + CUBESAT_COUNT * MASS.cubesat + MASS.spacecraftAdapter;
   if (!cfg.coreSeparated) m += MASS.coreDry + MASS.lvsa;
@@ -255,6 +258,74 @@ export function dragArea(cfg: VehicleConfig): number {
   if (!cfg.coreSeparated) return cd * Math.PI * 4.205 ** 2;
   return cd * Math.PI * 2.5 ** 2;
 }
+
+// ---------- Crew module aerodynamics (entry, after E13) ----------
+
+/**
+ * Crew module static aerodynamic database, nominal values at trim (no dispersions):
+ * - [AERO‑H] Bibb, Walker, Brauckmann and Robinson, "Development of the Orion Crew Module Static
+ *   Aerodynamic Database, Part I: Hypersonic", AIAA 2011 (NTRS 20110013644), primary.
+ * - [AERO‑S] the same authors, "Part II: Supersonic/Subsonic" (NTRS 20110013645), primary.
+ * Coefficients refer to the 198 in (5.03 m) maximum diameter. The rest of the flight keeps
+ * `dragArea` (5.0 m, Cd 0.5) so the calibration up to E13 does not change.
+ */
+export const CM_AERO_AREA = Math.PI * ((198 * 0.0254) / 2) ** 2; // 19.87 m²
+
+/**
+ * Drag coefficient at trim versus Mach ([AERO‑S] figure 40, read from the figure, up to Mach 4).
+ * Above Mach 4 it rises linearly to the hypersonic 1.39 of [AERO‑H] figure 26 (a single
+ * point, at α ≈ 162.5°); reaching it at Mach 10 is an ASSUMPTION.
+ */
+export const CM_CD_BY_MACH: readonly (readonly [number, number])[] = [
+  [0, 0.8],
+  [0.4, 0.8],
+  [0.5, 0.82],
+  [0.6, 0.9],
+  [0.8, 1.0],
+  [0.9, 1.1],
+  [1.1, 1.24],
+  [1.2, 1.22],
+  [1.4, 1.35],
+  [1.6, 1.37],
+  [2, 1.36],
+  [2.5, 1.36],
+  [3, 1.34],
+  [4, 1.35],
+  [10, 1.39],
+];
+
+/**
+ * Lift-to-drag ratio at trim versus FMV ([AERO‑H] and [AERO‑S]): 0.18 subsonic (Mach 0.5,
+ * α = 170°), 0.28 from Mach 2 to FMV 10, ~0.26 with FMV 15–20 and 0.245 with FMV 30–38.
+ * Values between the published points are interpolated linearly.
+ */
+export const CM_LD_BY_FMV: readonly (readonly [number, number])[] = [
+  [0.5, 0.18],
+  [2, 0.28],
+  [10, 0.28],
+  [15, 0.26],
+  [20, 0.26],
+  [30, 0.245],
+  [38, 0.245],
+];
+
+/**
+ * Trim angle of attack versus FMV (degrees; 180° = heat shield square to the flow): ~170°
+ * up to Mach 0.6, ~158.5° at Mach 1.4, 159–160° from Mach 2 to 4 ([AERO‑S] figure 40) and
+ * 161.3° with FMV 8–10, ~163.7° with FMV 30 and 163.4° with FMV 38 ([AERO‑H]). For the
+ * attitude and the drawing only: the forces use CD and L/D.
+ */
+export const CM_TRIM_ALPHA_BY_FMV: readonly (readonly [number, number])[] = [
+  [0, 170],
+  [0.6, 170],
+  [1.4, 158.5],
+  [2, 159.5],
+  [4, 160],
+  [8, 161.3],
+  [10, 161.3],
+  [30, 163.7],
+  [38, 163.4],
+];
 
 /** Ideal Δv (km/s) from burning `propellant` kg starting at mass `mass` with one engine (rocket equation). */
 export function idealDv(engine: EngineSpec, mass: number, propellant: number): number {

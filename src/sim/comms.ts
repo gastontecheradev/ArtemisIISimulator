@@ -1,13 +1,19 @@
+import { airVelocity } from './atmosphere';
 import { Ephemeris } from './bodies';
-import { C_LIGHT, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
-import { Vec3, addScaled, distance, dot, sub } from './math/vec3';
+import { BLACKOUT_HEAT_FLUX, C_LIGHT, NSN_MAX_ALTITUDE, R_EARTH, R_MOON } from './constants';
+import { cmHeatFlux } from './entry';
+import { Vec3, addScaled, distance, dot, length, sub } from './math/vec3';
 
 export type Network = 'NSN' | 'DSN';
 
+/** Why there is no link: the Moon in the way, or the plasma around the capsule during entry (radio blackout). */
+export type LosCause = 'MOON' | 'PLASMA';
+
 export interface CommsStatus {
   readonly network: Network;
-  /** true if the Moon blocks the line of sight to Earth. */
+  /** true if there is no link with Earth (the Moon blocks the line of sight, or the entry plasma). */
   readonly los: boolean;
+  readonly cause: LosCause | null;
   /** Spacecraft–Earth center distance (km). */
   readonly distance: number;
   /** One-way signal delay (s). */
@@ -52,13 +58,25 @@ export function nextLinkChanges(
   return { los, aos };
 }
 
-export function commsStatus(ship: Vec3, t: number, eph: Ephemeris): CommsStatus {
+/**
+ * Radio blackout of the entry: the plasma around the capsule while the stagnation heat flux is above
+ * the threshold (a calibrated assumption, see BLACKOUT_HEAT_FLUX; not an electron-density model).
+ */
+export function inBlackout(ship: Vec3, v: Vec3, t: number, eph: Ephemeris): boolean {
+  const earth = eph.earth(t);
+  return cmHeatFlux(distance(ship, earth.r) - R_EARTH, length(sub(v, airVelocity(ship, earth)))) > BLACKOUT_HEAT_FLUX;
+}
+
+/** Link status. With the velocity (`v`) it also detects the entry's radio blackout. */
+export function commsStatus(ship: Vec3, t: number, eph: Ephemeris, v?: Vec3): CommsStatus {
   const earth = eph.earth(t).r;
   const moon = eph.moon(t).r;
   const d = distance(ship, earth);
+  const cause: LosCause | null = losClearance(ship, earth, moon) < 0 ? 'MOON' : v && inBlackout(ship, v, t, eph) ? 'PLASMA' : null;
   return {
     network: networkForAltitude(d - R_EARTH),
-    los: losClearance(ship, earth, moon) < 0,
+    los: cause !== null,
+    cause,
     distance: d,
     // The delay is measured to the surface (the antenna), not to the center.
     delay: Math.max(0, d - R_EARTH) / C_LIGHT,

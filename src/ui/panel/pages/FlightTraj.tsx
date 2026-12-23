@@ -1,6 +1,9 @@
 import { ENTRY_CORRIDOR, MOON_SOI, R_EARTH, R_MOON } from '../../../sim/constants';
 import { formatDuration, formatNumber } from '../../../sim/format';
-import { distance } from '../../../sim/math/vec3';
+import { distance, sub } from '../../../sim/math/vec3';
+import { rangeToTarget } from '../../../sim/mission/entryForecast';
+import { groundAngle } from '../../../sim/mission/entryGuidance';
+import { trackLatLon } from '../../../sim/mission/trackWater';
 import { earthElements, moonElements } from '../../../sim/orbit';
 import { SimState, ephemerisOf } from '../../../sim/state';
 import { useT } from '../../i18n';
@@ -62,7 +65,14 @@ function AltitudeGraph({ s }: { s: SimState }): JSX.Element {
   );
 }
 
-/** Flight.Traj: flight data (inspired by Orion's ascent PFD, without the attitude ball). */
+/** Latitude or longitude in degrees with its hemisphere letter. */
+const latLon = (deg: number, pos: string, neg: string): string => `${formatNumber(Math.abs(deg), 2)}° ${deg >= 0 ? pos : neg}`;
+
+/**
+ * Flight.Traj: flight data (inspired by Orion's ascent PFD, without the attitude ball). Inside the
+ * atmosphere after EI, and afloat, the osculating elements mean nothing: the page shows instead the
+ * point under the capsule on the ground track and the distance to the landing target.
+ */
 export function FlightTraj({ s }: { s: SimState }): JSX.Element {
   const t = useT();
   const eph = ephemerisOf(s);
@@ -72,6 +82,9 @@ export function FlightTraj({ s }: { s: SimState }): JSX.Element {
   const ml = inSoi ? moonElements(s.ship, s.t, eph) : null;
   const p = s.prediction;
   const eiOk = p?.ei ? p.ei.fpaDeg <= ENTRY_CORRIDOR.max && p.ei.fpaDeg >= ENTRY_CORRIDOR.min : false;
+  const inAir = s.vehicle.cmSeparated && s.record.ei !== null;
+  const ground = inAir ? trackLatLon(groundAngle(sub(s.ship.r, eph.earth(s.t).r), s.t)) : null;
+  const range = inAir ? rangeToTarget(s) : null;
   return (
     <div className="page traj">
       <div className="pfd-top">
@@ -83,9 +96,19 @@ export function FlightTraj({ s }: { s: SimState }): JSX.Element {
         <div className="rows">
           <Row label={t('pg.distEarth')} value={formatNumber(el.r, 0)} unit="km" />
           <Row label={t('pg.distMoon')} value={formatNumber(dMoon, 0)} unit="km" />
-          <Row label={t('pg.perigee')} value={formatNumber(el.rp - R_EARTH, 0)} unit="km" />
-          <Row label={t('pg.apogee')} value={Number.isFinite(el.ra) ? formatNumber(el.ra - R_EARTH, 0) : t('pg.open')} unit={Number.isFinite(el.ra) ? 'km' : ''} />
-          <Row label={t('pg.period')} value={Number.isFinite(el.period) ? formatDuration(el.period) : '---'} />
+          {ground ? (
+            <>
+              <Row label={t('pg.lat')} value={latLon(ground.lat, 'N', 'S')} />
+              <Row label={t('pg.lon')} value={latLon(ground.lon, 'E', t('pg.west'))} />
+              <Row label={t('pg.rangeTgt')} value={formatNumber(range ?? NaN, 1)} unit="km" />
+            </>
+          ) : (
+            <>
+              <Row label={t('pg.perigee')} value={formatNumber(el.rp - R_EARTH, 0)} unit="km" />
+              <Row label={t('pg.apogee')} value={Number.isFinite(el.ra) ? formatNumber(el.ra - R_EARTH, 0) : t('pg.open')} unit={Number.isFinite(el.ra) ? 'km' : ''} />
+              <Row label={t('pg.period')} value={Number.isFinite(el.period) ? formatDuration(el.period) : '---'} />
+            </>
+          )}
           {ml && <Row label={t('pg.hMoon')} value={formatNumber(ml.r - R_MOON, 0)} unit="km" />}
           {ml && <Row label={t('pg.perilune')} value={formatNumber(ml.rp - R_MOON, 0)} unit="km" />}
           {p?.perilune && p.perilune.t > s.t && <Row label={t('pg.predFlyby')} value={formatNumber(p.perilune.altitude, 0)} unit="km" cls="pred" />}

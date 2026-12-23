@@ -125,7 +125,8 @@ function Menu({ keys, active, where, bare }: { keys: readonly MenuKey[]; active:
  * the bottom ones the lower page (the first of each row, ▲, switches between the Flt and Sys page
  * groups), and the side ones run the actions of each page. Brt and Dim set the screen brightness.
  * With `countdown`, the upper half shows Flt.Count while the rocket is on the pad and goes back to
- * its initial page at liftoff (if Flt.Count is still on screen).
+ * its initial page at liftoff (if Flt.Count is still on screen), and switches to Flt.Entry at the
+ * CM/SM separation (E13), where it stays.
  * With `bare` (the compact panel, where room is tight) there is no bezel: the screen takes the
  * whole unit and its tabs and action labels are the keys. Brt, Dim and the Tab knob go with the bezel.
  */
@@ -133,7 +134,8 @@ export function DisplayUnit({ s, initial, index, countdown = false, bare = false
   const t = useT();
   const ui = usePanelUi();
   const onPad = countdown && s.t < 0 && !s.outcome;
-  const firstUpper: PageId = onPad ? 'COUNT' : initial[0];
+  const inEntry = countdown && s.vehicle.cmSeparated;
+  const firstUpper: PageId = onPad ? 'COUNT' : inEntry ? 'ENTRY' : initial[0];
   const [upper, setUpper] = useState<PageId>(firstUpper);
   const [lower, setLower] = useState<PageId>(initial[1]);
   const [upperGroup, setUpperGroup] = useState<PageGroup>(PAGES[firstUpper].group);
@@ -149,6 +151,15 @@ export function DisplayUnit({ s, initial, index, countdown = false, bare = false
       setUpperGroup(PAGES[initial[0]].group);
     }
   }, [onPad, upper, initial]);
+  const wasInEntry = useRef(inEntry);
+  useEffect(() => {
+    if (wasInEntry.current === inEntry) return;
+    wasInEntry.current = inEntry;
+    if (inEntry) {
+      setUpper('ENTRY');
+      setUpperGroup(PAGES.ENTRY.group);
+    }
+  }, [inEntry]);
   const [lowerGroup, setLowerGroup] = useState<PageGroup>(PAGES[initial[1]].group);
   const upperActions = PAGES[upper].actions(s);
   const lowerActions = PAGES[lower].actions(s);
@@ -158,7 +169,7 @@ export function DisplayUnit({ s, initial, index, countdown = false, bare = false
   // Keys the tutorial points at (`data-press`): the bottom Procs key, when Procs is not on screen,
   // and the top Count key, the half where Flt.Count goes during the terminal count.
   const tabPress = (id: PageId, bottom: boolean): string | undefined =>
-    bottom && id === 'PROCS' ? 'tab-procs' : !bottom && id === 'COUNT' ? 'tab-count' : undefined;
+    bottom && id === 'PROCS' ? 'tab-procs' : !bottom && id === 'COUNT' ? 'tab-count' : !bottom && id === 'ENTRY' ? 'tab-entry' : undefined;
   const menuKeys = (group: PageGroup, setGroup: (g: PageGroup) => void, setPage: (p: PageId) => void, bottom = false): MenuKey[] =>
     menuSlots(group).map((id) => {
       if (id === null) return { id };
@@ -201,7 +212,7 @@ export function DisplayUnit({ s, initial, index, countdown = false, bare = false
             <i>M</i>
             {formatMet(s.t)}
           </span>
-          <span className="t-phase">{displayPhaseLabel(s.t, s.phase)}</span>
+          <span className="t-phase">{displayPhaseLabel(s.t, s.phase, s.descent)}</span>
           <span className={unacked > 0 ? 't-count on' : 't-count'} title={t('du.faults')}>
             {unacked}
           </span>

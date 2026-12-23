@@ -146,10 +146,26 @@ const DEBRIS_PART: Readonly<Record<string, PartId>> = {
 /** The CubeSats are 12U boxes: 0.37 × 0.24 × 0.22 m [SLS]. */
 const CUBESAT_SIZE = { x: 0.366, y: 0.239, z: 0.224 };
 const isCubesat = (id: string): boolean => id.startsWith('CUBESAT');
+/**
+ * What the capsule releases in the descent (forward bay cover, drogues, mains). In 3D the cover has
+ * its model here and the parachutes theirs in parachutes.ts; on the map they have no icon (a dot).
+ */
+const isDescentPart = (id: string): boolean => id === 'FBC' || id.startsWith('DROGUE') || id.startsWith('MAIN');
+/** Whether a jettisoned part has a 2D icon on the map (the descent's parts are a dot there). */
+export const debrisHasIcon = (kind: DebrisKind): boolean => kind !== 'FBC' && kind !== 'DROGUE' && kind !== 'MAIN';
+
+/**
+ * On-screen size (m) of the descent's parts in 3D: the cover's diameter at its seam, and the
+ * projected diameters of a drogue and a main [RAY17] (4.91 m and 24.75 m).
+ */
+const DESCENT_SIZE = { FBC: 2.3, DROGUE: 4.91, MAIN: 24.75 } as const;
 
 /** Length (m) of a jettisoned part, to scale it on screen. */
 export const debrisLength = (id: string): number => {
   if (isCubesat(id)) return CUBESAT_SIZE.x;
+  if (id === 'FBC') return DESCENT_SIZE.FBC;
+  if (id.startsWith('DROGUE')) return DESCENT_SIZE.DROGUE;
+  if (id.startsWith('MAIN')) return DESCENT_SIZE.MAIN;
   const e = EXTENT[DEBRIS_PART[id] ?? 'SM'];
   return e.x1 - e.x0;
 };
@@ -252,6 +268,13 @@ const polar = (x: number, theta: number, r: number): [number, number, number] =>
 // --- Crew module ---
 
 /**
+ * Station of the forward bay cover's seam on the back shell (m): the cover is the cone above it,
+ * over the parachute bay (a drawing choice: the cover of the blueprint reaches down about a third of
+ * the back shell; no published dimension).
+ */
+const FBC_BASE_X = 2.62;
+
+/**
  * Capsule outline: a shallow spherical heat shield (0.3 m sag, a drawing choice), a rounded
  * shoulder at the published 5.03 m diameter and the back shell at 32.5° from the axis (the
  * usual figure for Orion; the blueprint gives ~33°) up to the forward bay cover (1.72 m across,
@@ -285,12 +308,46 @@ const CAPSULE = (() => {
       arc(startDeg, 95, 7),
     ),
     ring: arc(95, 75, 2),
-    shell: join(arc(75, endDeg, 2), [[topX, bayR]]),
+    // The back shell up to the forward bay cover's seam; the cover's own cone goes on to the top.
+    shell: join(arc(75, endDeg, 2), [[FBC_BASE_X, shellR(FBC_BASE_X)]]),
+    fbcCone: [[FBC_BASE_X, shellR(FBC_BASE_X)], [topX, bayR]] as P2[],
     shellR,
     bayR,
     topX,
+    sphere,
+    capR,
+    rho,
+    center,
+    startDeg,
+    endDeg,
+    halfAngle,
   };
 })();
+
+/**
+ * The capsule's outline for the entry plasma (plasma.ts), in meters from the heat shield's apex
+ * (station 0) along the axis: the shield is a sphere of `shieldSphere` up to `shieldEdge`, the
+ * shoulder a torus of radius `rho` around (`shoulderX`, `shoulderR`), reaching `radius`, and the back
+ * shell a cone at `shellHalfAngle` from the axis up to (`topX`, `bayR`). `center` is the station of the
+ * model's origin with the capsule alone (the middle of its extent).
+ */
+export const CM_OUTLINE = {
+  shieldSphere: CAPSULE.sphere,
+  shieldEdge: CAPSULE.capR,
+  shoulderX: CAPSULE.center[0],
+  shoulderR: CAPSULE.center[1],
+  rho: CAPSULE.rho,
+  /** Angles (degrees, from +x towards +r) where the shoulder torus meets the shield and the back shell. */
+  shoulderFromDeg: CAPSULE.startDeg,
+  shoulderToDeg: CAPSULE.endDeg,
+  shellHalfAngle: CAPSULE.halfAngle,
+  radius: RAD.cm,
+  topX: CAPSULE.topX,
+  bayR: CAPSULE.bayR,
+  top: ST.cmTop,
+  center: ST.cmTop / 2,
+  shellR: CAPSULE.shellR,
+} as const;
 
 const QUARTERS = [0, 1, 2, 3].map((k) => Math.PI / 4 + (k * Math.PI) / 2);
 
@@ -320,7 +377,9 @@ export const CM_HATCH = { x0: 0.8, x1: 1.95, theta: 0, w: 0.95 } as const;
 
 /**
  * Back shell openings: two docking windows and two side windows (blueprint front view), the
- * hatch between them with its window, and twelve RCS thruster ports in four groups.
+ * hatch between them with its window, and twelve RCS thruster ports in four groups. The four upper
+ * ports sit just below the forward bay cover's seam (a drawing choice, so they stay on the capsule
+ * when the cover goes: the capsule's RCS works down to the water, [CPAS26]).
  */
 const CM_OPENINGS: readonly Opening[] = [
   ...[-0.16, 0.16].flatMap((t) => framedWindow(2.15, 2.5, t, 0.3)),
@@ -328,22 +387,62 @@ const CM_OPENINGS: readonly Opening[] = [
   opening(CM_HATCH.x0, CM_HATCH.x1, CM_HATCH.theta, CM_HATCH.w, 'outline'),
   ...framedWindow(1.35, 1.65, 0, 0.28),
   ...QUARTERS.flatMap((t) => [
-    opening(2.72, 2.84, t, 0.14, 'port'),
+    opening(2.44, 2.56, t, 0.14, 'port'),
     opening(0.95, 1.07, t - 0.07, 0.12, 'port'),
     opening(0.95, 1.07, t + 0.07, 0.12, 'port'),
   ]),
 ];
 
+/** Radius of the docking tunnel that rises through the parachute bay (m), under the docking system. */
+const TUNNEL_R = 0.62;
+
 const CM_PIECES: Piece[] = [
   piece(CAPSULE.shield, 'shield'),
   piece(CAPSULE.ring, 'metal'),
   piece(CAPSULE.shell, 'cm'),
-  // Forward bay cover and NASA Docking System (the gold ring of the exploded view).
-  piece([[CAPSULE.topX, CAPSULE.bayR], [ST.bayTop + 0.03, CAPSULE.bayR - 0.06], [ST.bayTop + 0.03, 0.62]], 'hull'),
-  piece([[ST.bayTop + 0.03, 0.62], [3.26, 0.62]], 'gold'),
-  piece([[3.26, 0.62], [3.26, 0.7], [ST.cmTop, 0.7], [ST.cmTop, 0.46]], 'metal'),
+  // NASA Docking System (the gold ring of the exploded view), on the tunnel: it stays when the cover goes.
+  piece([[ST.bayTop + 0.03, TUNNEL_R], [3.26, TUNNEL_R]], 'gold'),
+  piece([[3.26, TUNNEL_R], [3.26, 0.7], [ST.cmTop, 0.7], [ST.cmTop, 0.46]], 'metal'),
   piece([[ST.cmTop, 0.46], [3.31, 0.42], [3.31, 0]], 'dark', { icon: false }),
 ];
+
+/**
+ * Forward bay cover (FBC): the back shell's cone above its seam and its top around the tunnel. It
+ * is a group of its own in the capsule's model (hidden when it is jettisoned) and the model of the
+ * jettisoned part; it chars with the back shell (same material).
+ */
+const FBC_PIECES: Piece[] = [
+  piece(CAPSULE.fbcCone, 'cm'),
+  piece([[CAPSULE.topX, CAPSULE.bayR], [ST.bayTop + 0.03, CAPSULE.bayR - 0.06], [ST.bayTop + 0.03, TUNNEL_R]], 'hull'),
+];
+
+/**
+ * The parachute bay under the cover, seen once it is gone (drawing choices: no published drawing):
+ * a shallow well around the docking tunnel, the three main parachute packs between two drogue
+ * mortars, and the tunnel's wall. The packs leave with the mains.
+ */
+const BAY_FLOOR = 2.42;
+const BAY_RIM_R = CAPSULE.shellR(FBC_BASE_X);
+const BAY_PIECES: Piece[] = [
+  piece([[FBC_BASE_X, BAY_RIM_R], [FBC_BASE_X - 0.02, BAY_RIM_R - 0.05], [BAY_FLOOR, BAY_RIM_R - 0.14], [BAY_FLOOR, TUNNEL_R]], 'dark'),
+  piece([[BAY_FLOOR, TUNNEL_R], [ST.bayTop + 0.03, TUNNEL_R]], 'metal'),
+];
+const MAIN_PACK_THETA = [0, 1, 2].map((k) => Math.PI / 3 + (k * 2 * Math.PI) / 3);
+const MAIN_PACK_PIECES: Piece[] = MAIN_PACK_THETA.map((t) =>
+  piece(
+    [
+      [BAY_FLOOR, TUNNEL_R + 0.04],
+      [BAY_FLOOR + 0.15, TUNNEL_R + 0.06],
+      [BAY_FLOOR + 0.19, 0.82],
+      [BAY_FLOOR + 0.15, BAY_RIM_R - 0.2],
+      [BAY_FLOOR, BAY_RIM_R - 0.17],
+    ],
+    'hull',
+    { arc: [t, 1.75] },
+  ),
+);
+/** The two drogue mortars, in two of the gaps between the packs: (θ). */
+const DROGUE_MORTAR_THETA = [0, (2 * Math.PI) / 3];
 
 // --- Service module ---
 
@@ -797,6 +896,16 @@ function buildPart(id: PartId, kit: Kit): THREE.Group {
   for (const p of PROFILE[id]) for (const geo of pieceGeometries(p)) body.add(p.mat, geo);
   EXTRAS[id]?.(body.add);
   addMerged(g, body.bins, kit);
+  if (id === 'CM') {
+    g.add(piecesGroup('fbc', FBC_PIECES, kit));
+    // The bay, hidden under the cover until it goes (VehicleModel.setBay).
+    const bay = piecesGroup('bay', BAY_PIECES, kit, (add) => {
+      for (const t of DROGUE_MORTAR_THETA) add('metal', rod(polar(BAY_FLOOR, t, 0.88), polar(BAY_FLOOR + 0.22, t, 0.88), 0.11, 12));
+    });
+    bay.add(piecesGroup('mains', MAIN_PACK_PIECES, kit));
+    bay.visible = false;
+    g.add(bay);
+  }
   if (id === 'SM') {
     const arrays = new THREE.Group();
     arrays.name = 'array';
@@ -805,6 +914,17 @@ function buildPart(id: PartId, kit: Kit): THREE.Group {
     addMerged(arrays, wings.bins, kit);
     g.add(arrays);
   }
+  return g;
+}
+
+/** A named group of revolution pieces (and extras), merged by material. */
+function piecesGroup(name: string, pieces: readonly Piece[], kit: Kit, extras?: (add: Adder) => void): THREE.Group {
+  const g = new THREE.Group();
+  g.name = name;
+  const c = collector();
+  for (const p of pieces) for (const geo of pieceGeometries(p)) c.add(p.mat, geo);
+  extras?.(c.add);
+  addMerged(g, c.bins, kit);
   return g;
 }
 
@@ -996,6 +1116,8 @@ function createTextures(colors: VehicleColors): TextureSet {
     // Back shell panels.
     for (let k = 0; k < 16; k++) p.seam(k / 16, 0.45, 3.06, 2, 0.2);
     for (const x of [1.05, 1.7, 2.35]) p.ring(x, 2, 0.18);
+    // The forward bay cover's seam.
+    p.ring(FBC_BASE_X, 2, 0.35);
     p.openings(CM_OPENINGS, CAPSULE.shellR);
   });
   // Roughness of the back shell: the window panes are glossy.
@@ -1157,8 +1279,27 @@ export interface VehicleModel {
   readonly group: THREE.Group;
   /** Shows the attached parts and the flames of the firing engines. Returns the current length (m). */
   update(cfg: VehicleConfig, running: readonly EngineId[], anchorBase?: boolean): number;
+  /**
+   * The entry's marks on the capsule (plasma.ts): `char` (0–1) darkens the heat shield and the back
+   * shell; `glow` (sRGB, already scaled by the heating; black for none) makes the shield incandescent.
+   */
+  setHeat(char: number, glow: THREE.Color): void;
+  /**
+   * The descent's changes on the capsule: `cover` shows the forward bay cover (until it is
+   * jettisoned; then the parachute bay shows), `packed` the main parachute packs in the bay.
+   */
+  setBay(cover: boolean, packed: boolean): void;
   dispose(): void;
 }
+
+/**
+ * How dark the entry leaves the capsule at full char (fraction towards black of the sRGB value).
+ * Drawing choices: after the flight the back shell is gray with the panel grid showing (`#666060`,
+ * lit `#b3aaa3`, from a video frame of the capsule afloat, docs/reference/entry/bags-ocean.jpg) and
+ * the shield a charred black whose blocks still show (the texture keeps them).
+ */
+const CHAR_SHELL = 0.4;
+const CHAR_SHIELD = 0.6;
 
 /** Procedural 3D model of the whole spacecraft, with its parts and the engine flames. */
 export function createVehicleModel(colors: VehicleColors, anisotropy = 1): VehicleModel {
@@ -1177,6 +1318,34 @@ export function createVehicleModel(colors: VehicleColors, anisotropy = 1): Vehic
   );
   for (const list of flames.values()) for (const f of list) stack.add(f);
 
+  // The capsule's heat shield and back shell get materials of their own, so the entry chars them
+  // without touching the kit that the jettisoned parts share. The darkening scales the sRGB value
+  // (a mix with black, as the palette's derived tones), on top of the texture: the blocks and the
+  // panel grid keep showing.
+  const own: THREE.Material[] = [];
+  const charred: { mat: THREE.MeshStandardMaterial; base: THREE.Color; max: number }[] = [];
+  const clones = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  let shieldMat: THREE.MeshStandardMaterial | null = null;
+  parts.get('CM')?.traverse((o) => {
+    if (!(o instanceof THREE.Mesh) || (o.material !== kit.mats.shield && o.material !== kit.mats.cm)) return;
+    const src = o.material as THREE.MeshStandardMaterial;
+    let mat = clones.get(src);
+    if (!mat) {
+      mat = src.clone();
+      clones.set(src, mat);
+      own.push(mat);
+      charred.push({ mat, base: mat.color.clone(), max: src === kit.mats.shield ? CHAR_SHIELD : CHAR_SHELL });
+      if (src === kit.mats.shield) shieldMat = mat;
+    }
+    o.material = mat;
+  });
+  let lastChar = -1;
+  const glowNow = new THREE.Color(0, 0, 0);
+  const cmPart = parts.get('CM');
+  const fbc = cmPart?.getObjectByName('fbc');
+  const bay = cmPart?.getObjectByName('bay');
+  const packs = bay?.getObjectByName('mains');
+
   return {
     group,
     update(cfg, running, anchorBase = false) {
@@ -1191,22 +1360,82 @@ export function createVehicleModel(colors: VehicleColors, anisotropy = 1): Vehic
       stack.position.x = anchorBase ? -PAD_ANCHOR_STATION : -ext.center;
       return ext.length;
     },
-    dispose: release,
+    setHeat(char, glow) {
+      const c = Math.min(1, Math.max(0, char));
+      if (c !== lastChar) {
+        // A fraction k towards black of the sRGB value is (1 − k)^2.2 of the linear one.
+        for (const e of charred) e.mat.color.copy(e.base).multiplyScalar(Math.pow(1 - e.max * c, 2.2));
+        lastChar = c;
+      }
+      const shield = shieldMat as THREE.MeshStandardMaterial | null;
+      if (shield && !glowNow.equals(glow)) {
+        glowNow.copy(glow);
+        // The glow comes in sRGB; the material works in linear.
+        shield.emissive.setRGB(glow.r, glow.g, glow.b, THREE.SRGBColorSpace);
+      }
+    },
+    setBay(cover, packed) {
+      if (fbc) fbc.visible = cover;
+      if (bay) bay.visible = !cover;
+      if (packs) packs.visible = packed;
+    },
+    dispose() {
+      own.forEach((m) => m.dispose());
+      release();
+    },
   };
 }
 
+/**
+ * Station (m) of the jettisoned forward bay cover's simulated point: advance.ts spawns it 1.5 m
+ * along the axis from the capsule's center (the middle of its extent), so its model starts where
+ * the cover was on the capsule.
+ */
+const FBC_DEBRIS_STATION = ST.cmTop / 2 + 1.5;
+
 export interface DebrisModels {
-  /** Model of jettisoned part `id`, centered on its own center. Created the first time. */
+  /**
+   * Model of jettisoned part `id`, centered on its own center (the forward bay cover, on its
+   * simulated point; the parachutes are drawn by parachutes.ts: an empty group). Created the first time.
+   */
   get(id: string): THREE.Group;
+  /** The jettisoned forward bay cover keeps the capsule's char (0–1, as VehicleModel.setHeat). */
+  setHeat(char: number): void;
   dispose(): void;
 }
 
 export function createDebrisModels(colors: VehicleColors, anisotropy = 1): DebrisModels {
   const { kit, release } = acquireKit(colors, anisotropy);
   const cache = new Map<string, THREE.Group>();
+  // The cover's own back shell material, charred as the capsule's (CHAR_SHELL).
+  let fbcMat: { mat: THREE.MeshStandardMaterial; base: THREE.Color } | null = null;
+  let lastChar = -1;
+  const paintChar = (): void => {
+    if (fbcMat && lastChar >= 0) fbcMat.mat.color.copy(fbcMat.base).multiplyScalar(Math.pow(1 - CHAR_SHELL * lastChar, 2.2));
+  };
   return {
     get(id) {
       let g = cache.get(id);
+      if (!g && id === 'FBC') {
+        const inner = piecesGroup('fbc', FBC_PIECES, kit);
+        inner.position.x = -FBC_DEBRIS_STATION;
+        inner.traverse((o) => {
+          if (!(o instanceof THREE.Mesh) || o.material !== kit.mats.cm) return;
+          if (!fbcMat) {
+            const mat = (kit.mats.cm as THREE.MeshStandardMaterial).clone();
+            fbcMat = { mat, base: mat.color.clone() };
+          }
+          o.material = fbcMat.mat;
+        });
+        paintChar();
+        g = new THREE.Group();
+        g.add(inner);
+        cache.set(id, g);
+      }
+      if (!g && isDescentPart(id)) {
+        g = new THREE.Group();
+        cache.set(id, g);
+      }
       if (!g && isCubesat(id)) {
         g = new THREE.Group();
         g.add(new THREE.Mesh(kit.track(new THREE.BoxGeometry(CUBESAT_SIZE.x, CUBESAT_SIZE.y, CUBESAT_SIZE.z)), kit.mats.metal));
@@ -1223,7 +1452,16 @@ export function createDebrisModels(colors: VehicleColors, anisotropy = 1): Debri
       }
       return g;
     },
-    dispose: release,
+    setHeat(char) {
+      const c = Math.min(1, Math.max(0, char));
+      if (c === lastChar) return;
+      lastChar = c;
+      paintChar();
+    },
+    dispose() {
+      fbcMat?.mat.dispose();
+      release();
+    },
   };
 }
 
@@ -1255,8 +1493,19 @@ function pieceShape(p: Piece): Shape | null {
   };
 }
 
+/**
+ * The capsule's icon keeps its forward bay cover (too small on the map to tell apart), with the back
+ * shell in one outline as before the cover was a piece of its own.
+ */
+const CM_ICON_PIECES: readonly Piece[] = [
+  CM_PIECES[0],
+  CM_PIECES[1],
+  piece(join(CAPSULE.shell.slice(0, -1), [[CAPSULE.topX, CAPSULE.bayR]]), 'cm'),
+  FBC_PIECES[1],
+  ...CM_PIECES.slice(3),
+];
 const partShapes = (id: PartId): Shape[] =>
-  PROFILE[id].filter((p) => p.icon !== false).flatMap((p) => {
+  (id === 'CM' ? CM_ICON_PIECES : PROFILE[id]).filter((p) => p.icon !== false).flatMap((p) => {
     const s = pieceShape(p);
     return s ? [s] : [];
   });
@@ -1372,7 +1621,7 @@ export function vehicleIconSvg(cfg: VehicleConfig, running: readonly EngineId[])
 }
 
 /** Piece that represents each type of jettisoned part. */
-const DEBRIS_KIND_PART: Readonly<Record<Exclude<DebrisKind, 'CUBESAT'>, PartId>> = {
+const DEBRIS_KIND_PART: Readonly<Record<Exclude<DebrisKind, 'CUBESAT' | 'FBC' | 'DROGUE' | 'MAIN'>, PartId>> = {
   SRB: 'SRB_L',
   LAS: 'LAS',
   FAIRING: 'FAIRING',
@@ -1393,10 +1642,14 @@ const DEBRIS_PARENT: Readonly<Record<DebrisKind, readonly PartId[]>> = {
   ICPS: ['CM', 'SM', 'ICPS'],
   SM: ['CM', 'SM'],
   CUBESAT: ['ICPS'],
+  FBC: ['CM'],
+  DROGUE: ['CM'],
+  MAIN: ['CM'],
 };
 
 /** 2D icon of a jettisoned part, centered on its own center (like its 3D model). */
 export function debrisIconSvg(kind: DebrisKind): string {
+  if (kind === 'FBC' || kind === 'DROGUE' || kind === 'MAIN') return '';
   const scale = pxPerMeter(lengthOf(DEBRIS_PARENT[kind]));
   if (kind === 'CUBESAT') {
     const { x, y } = CUBESAT_SIZE;

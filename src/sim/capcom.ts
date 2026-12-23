@@ -1,4 +1,13 @@
-import { APOLLO_13_RECORD_DISTANCE, BURN_LEAD_TIME, CM_SEP_PROMPT_LEAD_TIME, MET_E6_PROX_OPS_START, PUBLISHED_MET } from './constants';
+import {
+  APOLLO_13_RECORD_DISTANCE,
+  BURN_LEAD_TIME,
+  CM_SEP_PROMPT_LEAD_TIME,
+  MET_E6_PROX_OPS_START,
+  PUBLISHED_MET,
+  RCS_SAFE_AFTER_SPLASH,
+  REEF_CUTTERS,
+  SHUTDOWN_AFTER_SPLASH,
+} from './constants';
 import { formatDuration, formatMet, formatNumber } from './format';
 import { Locale, getLocale, tr } from './i18n';
 import { distance } from './math/vec3';
@@ -58,6 +67,15 @@ const EN = {
   cmSepGo: 'Orion, Houston: entry interface in {min} minutes. You are go for CM/SM separation.',
   cmSepDone: 'Separation confirmed. Capsule attitude is yours to the entry interface.',
   ei: 'Entry interface. Expect communications blackout. Recovery forces are on station. Godspeed, Artemis II.',
+  raise: 'Orion, Houston: we see the raise burn on the capsule thrusters, {s} seconds. That puts you on the entry corridor.',
+  raiseDone: 'Good raise burn. Entry interface at {ei}.',
+  blackout: 'Orion, Houston: we are losing you to the plasma. Talk to you in about {min} minutes.',
+  aosEntry: 'Orion, Houston: we have you back through the blackout. We saw a peak of {g} g. Guidance is steering you to the landing target.',
+  drogues: 'Orion, Houston: we see {n} good drogues.',
+  mains: 'Orion, Houston: we see {n} good main parachutes.',
+  splash: 'Splashdown! Welcome home, Artemis II. {v} meters per second, {miss} kilometers from the target.',
+  rcsSafe: 'Orion, Houston: we confirm the crew module RCS is safed.',
+  shutdown: 'Orion, Houston: we confirm final shutdown. Congratulations on a great mission.',
   alarm: 'Houston copies the {text}. Recommend you work the procedure in Procs.',
   record: 'Orion, Houston: you have just passed the Apollo 13 distance record. Farthest humans have ever been from Earth.',
 } as const;
@@ -94,6 +112,15 @@ const ES: Readonly<Record<Key, string>> = {
   cmSepGo: 'Orion, Houston: interfaz de entrada en {min} minutos. Tienen go para la separación CM/SM.',
   cmSepDone: 'Separación confirmada. La actitud de la cápsula es suya hasta la interfaz de entrada.',
   ei: 'Interfaz de entrada. Esperen corte de comunicaciones. Las fuerzas de recuperación están en posición. Buen viaje, Artemis II.',
+  raise: 'Orion, Houston: vemos el encendido de elevación con los propulsores de la cápsula, {s} segundos. Eso los deja en el corredor de entrada.',
+  raiseDone: 'Buen encendido de elevación. Interfaz de entrada a las {ei}.',
+  blackout: 'Orion, Houston: los perdemos por el plasma. Hablamos en unos {min} minutos.',
+  aosEntry: 'Orion, Houston: los tenemos de vuelta después del apagón. Vimos un pico de {g} g. El guiado los lleva al punto de amerizaje.',
+  drogues: 'Orion, Houston: vemos {n} paracaídas de frenado en buen estado.',
+  mains: 'Orion, Houston: vemos {n} paracaídas principales en buen estado.',
+  splash: '¡Amerizaje! Bienvenidos a casa, Artemis II. {v} metros por segundo, a {miss} kilómetros del objetivo.',
+  rcsSafe: 'Orion, Houston: confirmamos el RCS del módulo de tripulación en seguro.',
+  shutdown: 'Orion, Houston: confirmamos el apagado final. Felicitaciones por una gran misión.',
   alarm: 'Houston copia la alarma {text}. Recomendamos trabajar el procedimiento en Procs.',
   record: 'Orion, Houston: acaban de superar el récord de distancia del Apollo 13. Nunca un ser humano estuvo tan lejos de la Tierra.',
 };
@@ -226,16 +253,51 @@ export function capcomFeed(s: SimState): CapcomMessage[] {
     if (promptT !== undefined) add(promptT, 'go', say('cmSepGo', { min: Math.round(CM_SEP_PROMPT_LEAD_TIME / 60) }));
   }
   if (s.record.cmSepAt !== null) add(s.record.cmSepAt + 3, 'info', say('cmSepDone'));
+  const raise = s.record.cmRaise;
+  if (raise && raise.duration > 0) {
+    add(raise.t + 2, 'info', say('raise', { s: formatNumber(raise.duration, 0) }));
+    const ei = s.record.ei?.t ?? s.prediction?.ei?.t ?? s.params.nominal.eiMet;
+    add(raise.t + raise.duration + 3, 'info', say('raiseDone', { ei: formatMet(ei) }));
+  }
   if (s.record.ei) add(s.record.ei.t, 'info', say('ei'));
 
-  // Alarms: Houston echoes them (except the LOS itself).
+  // Entry and descent: the blackout, the signal back, the parachutes and the splashdown.
+  const en = s.entry;
+  if (en?.blackoutStart != null) {
+    const n = s.params.nominal;
+    const minutes = n.blackoutStart !== undefined && n.blackoutEnd !== undefined ? (n.blackoutEnd - n.blackoutStart) / 60 : 6;
+    add(en.blackoutStart - 1, 'caution', say('blackout', { min: formatNumber(minutes, 0) }));
+  }
+  if (en?.blackoutEnd != null) add(en.blackoutEnd + 3, 'info', say('aosEntry', { g: formatNumber(en.gMax, 1) }));
+  const ds = s.descent;
+  // Parachutes counted good a few seconds after they are out (still open then: not broken or cut).
+  const good = (kind: 'DROGUE' | 'MAIN', at: number): number =>
+    ds?.chutes.filter((c) => c.kind === kind && c.deployedAt <= at && (c.endedAt === null || c.endedAt > at)).length ?? 0;
+  if (ds?.drogueT != null) {
+    const at = ds.drogueT + REEF_CUTTERS[0];
+    add(at, 'info', say('drogues', { n: good('DROGUE', at) }));
+  }
+  if (ds?.mainT != null) {
+    const at = ds.mainT + REEF_CUTTERS[1] + 2;
+    add(at, 'info', say('mains', { n: good('MAIN', at) }));
+  }
+  const splash = s.markers.find((m) => m.eventId === 'E15') ? s.record.splash : null;
+  if (splash) {
+    add(splash.t + 3, 'info', say('splash', { v: formatNumber(splash.speed * 1000, 1), miss: formatNumber(splash.targetMiss, 1) }));
+    add(splash.t + RCS_SAFE_AFTER_SPLASH + 2, 'info', say('rcsSafe'));
+    add(splash.t + SHUTDOWN_AFTER_SPLASH, 'info', say('shutdown'));
+  }
+
+  // Alarms: Houston echoes them (except the LOS and the blackout themselves).
   for (const a of s.alarms) {
-    if (a.id === 'los') continue;
+    if (a.id === 'los' || a.id === 'blackout') continue;
     add(a.since + 2, 'caution', say('alarm', { text: a.text }));
   }
 
-  // Without link nothing arrives.
-  const linked = (t: number): boolean => !los.some(([a, b]) => t >= a && t <= b);
+  // Without link nothing arrives: behind the Moon or during the entry's plasma blackout.
+  const e = s.entry;
+  const blackout: [number, number][] = e?.blackoutStart != null ? [[e.blackoutStart, e.blackoutEnd ?? Infinity]] : [];
+  const linked = (t: number): boolean => ![...los, ...blackout].some(([a, b]) => t >= a && t <= b);
   return out
     .filter((m) => linked(m.t))
     .sort((p, q) => p.t - q.t);

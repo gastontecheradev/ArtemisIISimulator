@@ -19,7 +19,7 @@ La pantalla final todavía muestra un recuadro vacío.
 
 | Uso | Nombre base esperado | Fuente sugerida | Estado |
 |---|---|---|---|
-| Foto de amerizaje para la pantalla final (E15) | `splashdown` | images.nasa.gov, "Orion splashdown" | Pendiente. Ojo: `docs/reference/7.png` es de Artemis I y es una captura, no sirve como asset |
+| Foto de amerizaje para la pantalla final (E15) | `splashdown` | images.nasa.gov, "Artemis II Recovery" (NASA/Bill Ingalls, 10/04/2026, 5.928 × 3.952 px): los tres principales en el amerizaje de Artemis II | Elegida por Gastón (2026‑12‑21). Falta bajar el original a `assets-src/` y anotar la URL, el identificador de NASA y la fecha de descarga (etapa 8 del plan de la entrada). El pie nombra a la tripulación, que no se ve en la foto. Ojo: `docs/reference/7.png` es de Artemis I y es una captura, no sirve como asset |
 | Fotos para el log de eventos y pantalla de inicio | a definir | images.nasa.gov, "Artemis II" | Pendiente (opcional) |
 
 `scripts/optimize-images.ts` reconoce esos nombres base: `earth-*` y `moon-*` se tratan como texturas equirectangulares (2048×1024 y 4096×2048) y el resto como fotos (1200 px de ancho).

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { formatMet } from '../sim/format';
 import { Vec3 } from '../sim/math/vec3';
 import { Debris, Marker } from '../sim/state';
-import { debrisIconSvg } from './vehicle';
+import { debrisHasIcon, debrisIconSvg } from './vehicle';
 import { ViewFrame, worldToScene } from './worldToScene';
 
 export interface OverlayAnchors {
@@ -24,6 +24,14 @@ export interface OverlayAnchors {
   readonly labels: { readonly earth: string; readonly moon: string };
   /** Future position of the Moon (dashed outline with label), or null to hide it. */
   readonly ghost?: { readonly r: Vec3; readonly t: number; readonly radiusPx: number; readonly label: string } | null;
+  /**
+   * Return (map and inset, from the CM/SM separation): the landing target and the predicted
+   * splashdown point (a hollow E15 marker until the real one exists), with their tooltips.
+   */
+  readonly landing?: {
+    readonly target: { readonly r: Vec3; readonly title: string } | null;
+    readonly predicted: { readonly r: Vec3; readonly title: string } | null;
+  } | null;
 }
 
 /**
@@ -64,6 +72,8 @@ export function createOverlay(root: HTMLElement): Overlay {
   const moonLabel = make('body-label');
   const ghostRing = make('moon-ghost');
   const ghostLabel = make('body-label ghost');
+  const targetEl = make('landing-target');
+  const splashEl = make('event-marker ret predicted', '15');
   const burnFlash = make('burn-flash');
   const ship = make('ship-marker');
   const shipDot = make('ship-dot');
@@ -146,6 +156,19 @@ export function createOverlay(root: HTMLElement): Overlay {
         ghostLabel.style.display = 'none';
       }
 
+      // Landing target and predicted splashdown.
+      const spot = (el: HTMLElement, at: { readonly r: Vec3; readonly title: string } | null | undefined): void => {
+        if (!at) {
+          el.style.display = 'none';
+          return;
+        }
+        worldToScene(at.r, a.t, frame, v);
+        put(el, project(camera, w, h), 'translate(-50%, -50%)');
+        if (el.title !== at.title) el.title = at.title;
+      };
+      spot(targetEl, a.landing?.target);
+      spot(splashEl, a.landing?.predicted);
+
       worldToScene(a.ship, a.t, frame, v);
       const p = project(camera, w, h);
       put(burnFlash, p, 'translate(-50%, -50%)');
@@ -163,12 +186,12 @@ export function createOverlay(root: HTMLElement): Overlay {
         }
         worldToScene(item.ship.r, item.t, frame, v);
         const q = project(camera, w, h);
-        // In 3D the model is at real scale: if it looks smaller than a few pixels, a dot.
-        // In 2D the icons are not at map scale: while the part is in the same
-        // place as the spacecraft, its icon would surround it (the service module fairings
-        // around the capsule); until they separate on screen, a dot.
+        // In 3D the model is at real scale (the descent's parachutes too, parachutes.ts): if it looks
+        // smaller than a few pixels, a dot. In 2D the icons are not at map scale: while the part is in
+        // the same place as the spacecraft, its icon would surround it (the service module fairings
+        // around the capsule); until they separate on screen, a dot. The descent's parts have no 2D icon.
         const overlapping = a.showIcons && Math.hypot(q.x - p.x, q.y - p.y) < shipRadius + (debrisRadius.get(item.id) ?? 0);
-        const dot = overlapping || (!a.showIcons && px < MIN_VISIBLE_RADIUS_PX);
+        const dot = a.showIcons ? overlapping || !debrisHasIcon(item.kind) : px < MIN_VISIBLE_RADIUS_PX;
         el.classList.toggle('dot', dot);
         put(el, q, dot ? 'translate(-50%, -50%)' : spin(angle), a.showIcons || dot);
       }

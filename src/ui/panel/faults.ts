@@ -6,6 +6,8 @@ export function procedureFor(alarmId: string, s: SimState): ProcedureId | null {
   if (alarmId === 'cm-sep') return 'SEP_CM';
   if (alarmId === 'corridor') return s.phase === 'TRANSITO_IDA' ? 'E10' : 'E12';
   if (alarmId === 'no-return' || alarmId === 'reentry' || alarmId === 'moon-impact') return 'MAN';
+  // The return's alarms lead to the entry procedure (with its steps and the backups' moment).
+  if (['g-limit', 'skip', 'land', 'landing-miss', 'blackout', 'chute-broken'].includes(alarmId)) return 'ENTRY';
   return null;
 }
 

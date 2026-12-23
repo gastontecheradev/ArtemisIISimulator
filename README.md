@@ -59,10 +59,12 @@ The 2D map can be shown in the Earth‑Moon rotating frame (default: Earth and M
 - The fall of the parts that separate, including the ICPS disposal burn and the four CubeSats.
 - The published booster thrust curve and the RS‑25 power schedule.
 - The active communications network and the loss of signal behind the Moon.
+- The guided atmospheric entry of the capsule: NASA's aerodynamics with lift and bank angle, a simplified version of its entry guidance toward the landing target, the radio blackout and the g load.
+- The descent under parachutes and the splashdown: the forward bay cover, the drogues and the mains with their reefing stages, the load on each parachute against the strength of its lines, land or water under the ground track, and the capsule afloat until its final shutdown.
 
 **It does not simulate:**
 
-- Atmospheric entry: the physics ends at entry interface, at 122 km.
+- The recovery after splashdown (boats, divers and ship), wind and waves. With every orbit in one plane, the capsule comes down in the Atlantic east of the launch pad, not in the Pacific.
 - The third dimension: everything happens in the plane of the lunar orbit, and the spacecraft only pitches.
 - The spacecraft's inertia when rotating.
 - The electrical system (the power guide explains it, but there are no simulated values).

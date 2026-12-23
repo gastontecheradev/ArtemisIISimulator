@@ -116,8 +116,8 @@ const pick = <T extends string>(key: string, options: readonly T[], fallback: T)
   return options.includes(v as T) ? (v as T) : fallback;
 };
 
-/** 3D camera modes, in the order of the toolbar and of the keys 1–6. */
-export const CAMERA_MODES: readonly CameraMode[] = ['auto', 'overview', 'ship', 'earth', 'moon', 'pad'];
+/** 3D camera modes, in the order of the toolbar and of the keys 1–7. */
+export const CAMERA_MODES: readonly CameraMode[] = ['auto', 'overview', 'ship', 'earth', 'moon', 'pad', 'splash'];
 
 /** Settings shared by both views, plus each one's camera. */
 export interface ViewState {
@@ -125,7 +125,7 @@ export interface ViewState {
   readonly camera: Readonly<Record<ViewDim, CameraMode>>;
 }
 
-// Also via URL: ?cam3d=earth (or pad, the pad camera), ?map=inertial (2D map only).
+// Also via URL: ?cam3d=earth (or pad, the pad camera, or splash, the splashdown camera), ?map=inertial (2D map only).
 const view = createValue<ViewState>({
   mapFrame: pick('map', ['inertial', 'rotating'] as const, 'rotating'),
   camera: { '2d': 'overview', '3d': pick('cam3d', CAMERA_MODES, 'auto'), inset: 'earth' },
@@ -153,6 +153,7 @@ export function getViewSettings(dim: ViewDim): ViewSettings {
  * - `attRef`: reference frame of the attitude ball (the PFD's Att Ref key).
  * - `faultCursor`, `faultSort`: selected row and order of the Fault page.
  * - `countFocus`: row of Flt.Count chosen with Scroll, or null to follow the count.
+ * - `entryFocus`: row of Flt.Entry chosen with Scroll, or null to follow the next step.
  * - `lampTest`: the lamp test switch is held (all LEDs and annunciators lit).
  * - `brightness`: brightness of each Display Unit (Brt/Dim keys), by index.
  */
@@ -161,10 +162,11 @@ export interface PanelUi {
   readonly faultCursor: number;
   readonly faultSort: 'time' | 'class';
   readonly countFocus: number | null;
+  readonly entryFocus: number | null;
   readonly lampTest: boolean;
   readonly brightness: readonly number[];
 }
-const panelUi = createValue<PanelUi>({ attRef: 'LVLH', faultCursor: 0, faultSort: 'time', countFocus: null, lampTest: false, brightness: [1, 1, 1] });
+const panelUi = createValue<PanelUi>({ attRef: 'LVLH', faultCursor: 0, faultSort: 'time', countFocus: null, entryFocus: null, lampTest: false, brightness: [1, 1, 1] });
 export const usePanelUi = panelUi.use;
 export const getPanelUi = panelUi.get;
 export const setPanelUi = (patch: Partial<PanelUi>): void => panelUi.set({ ...panelUi.get(), ...patch });

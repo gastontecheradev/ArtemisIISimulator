@@ -8,14 +8,16 @@ import { ENGINES, EngineId, FULL_TANKS, MASS, PropLoad, TANK, VehicleConfig, ide
  * - MAIN: service module main engine (large maneuvers).
  * - AUX: auxiliary thrusters (corrections and small maneuvers).
  * - RCS: reaction control: attitude and fine translations with the hand controller.
+ * - CM: the crew module's own RCS, after the CM/SM separation (the raise burn and translations).
  */
-export type PropSystem = 'ICPS' | 'MAIN' | 'AUX' | 'RCS';
+export type PropSystem = 'ICPS' | 'MAIN' | 'AUX' | 'RCS' | 'CM';
 
 export const SYSTEM_ENGINE: Readonly<Record<PropSystem, EngineId>> = {
   ICPS: 'RL10',
   MAIN: 'MAIN',
   AUX: 'AUX',
   RCS: 'RCS',
+  CM: 'CMRCS',
 };
 
 export interface PropulsionState {
@@ -73,6 +75,8 @@ export function systemStatus(
   const e = ENGINES[SYSTEM_ENGINE[system]];
   if (system === 'ICPS') {
     if (cfg.icpsSeparated) return 'SEPARADO';
+  } else if (system === 'CM') {
+    if (!cfg.cmSeparated) return 'ACOPLADO';
   } else {
     if (cfg.cmSeparated) return 'SEPARADO';
     if (!cfg.icpsSeparated) return 'ACOPLADO';

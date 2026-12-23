@@ -65,6 +65,16 @@ export interface BodyMeshes {
   readonly earthDepthMaterial: THREE.Material;
   /** Earth's lit material for the pad's ground (padGround.ts), or null without `padCentered`. */
   readonly groundMaterial: THREE.Material | null;
+  /** Earth's lit material with the sea's layout, for the sea patch (ocean.ts), or null without it. */
+  readonly oceanMaterial: THREE.Material | null;
+  /**
+   * Puts the pole of Earth's mesh where `rotation` takes local +y (the pad, or the sea patch's center),
+   * with a hole of `holeKm` around it: the texture keeps sampling the same geography. scene.ts turns the
+   * mesh by Earth's rotation times `rotation`.
+   */
+  setMeshCenter(rotation: THREE.Quaternion, holeKm: number): void;
+  /** The sea patch's east, north and up in the local axes of Earth's mesh (its texture follows them). */
+  setOceanFrame(east: Vec3, north: Vec3, up: Vec3): void;
   dispose(): void;
 }
 
@@ -172,10 +182,11 @@ export function padSphereGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * sin² of the angle, seen from Earth's center, of the circle around the pad where Earth discards
- * its fragments: the pad's own ground (padGround.ts) is drawn there.
+ * sin² of the angle, seen from Earth's center, of the circle around the mesh's pole where Earth
+ * discards its fragments: the pad's own ground (padGround.ts) or the sea patch (ocean.ts) is drawn there.
  */
-const HOLE_SIN2 = Math.sin(GROUND_RADIUS_M / 1000 / R_EARTH) ** 2;
+const holeSin2 = (km: number): number => Math.sin(km / R_EARTH) ** 2;
+const HOLE_SIN2 = holeSin2(GROUND_RADIUS_M / 1000);
 
 function circle(radius: number, segments: number, closed: boolean): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
@@ -188,15 +199,21 @@ function circle(radius: number, segments: number, closed: boolean): THREE.Buffer
 }
 
 /**
- * What the pad's ground adds to Earth's texel (padLayout.ts): GLSL that runs with the ground's
- * east-north position in meters (`vGroundEN`, declared here) and Earth's texel (`geoTexel`), which it
- * may change; `roughness` runs after the roughness is set.
+ * What a surface of its own adds to Earth's texel (the pad's ground, padLayout.ts; the sea, ocean.ts):
+ * GLSL that runs with the surface's east-north position in meters (`vGroundEN`, declared here) and
+ * Earth's texel (`geoTexel`, white until the texture loads), which it may change; `roughness` runs
+ * after the roughness is set and `normal` after the normal is. `vertex` runs after `transformed` is
+ * set (it may move it), with `vertexHead` in the vertex shader's head. `key` tells the programs apart.
  */
 export interface SurfaceLayout {
+  readonly key?: string;
   readonly uniforms: Record<string, THREE.IUniform>;
   readonly head: string;
   readonly apply: string;
   readonly roughness: string;
+  readonly vertexHead?: string;
+  readonly vertex?: string;
+  readonly normal?: string;
 }
 
 /** NASA textures (registered in ASSETS.md), equirectangular, made by `npm run images`. */
@@ -246,37 +263,40 @@ export function earthGeoMatrix(): THREE.Matrix3 {
  * Inside the pad patch (`detail`, once loaded) the texture comes from the patch, fading
  * into the global one over the last `fade` degrees of its edge.
  * `dir` says where each vertex's direction in Earth-mesh local axes comes from: the position (Earth)
- * or the `geoDir` attribute (the pad's ground). With `hole`, the fragments inside the pad's ground
- * circle are discarded (the test uses the horizontal components, which keep their precision there).
- * With `layout` (the pad's ground only), the ground's own layout goes over Earth's texel (padLayout.ts).
+ * or the `geoDir` attribute (the pad's ground, the sea; `geo` then takes it from their own axes). With
+ * `hole`, the fragments within `hole` (sin² of the angle) of the mesh's pole are discarded (the test
+ * uses the horizontal components, which keep their precision there). With `layout` (the pad's ground,
+ * the sea), the surface's own layout goes over Earth's texel (padLayout.ts, ocean.ts).
  */
 function sampleGeographic(
   material: THREE.Material,
   geo: THREE.Matrix3,
   detail: DetailUniforms,
-  opts: { dir: 'position' | 'geoDir'; hole: boolean; haze?: Haze; layout?: SurfaceLayout } = { dir: 'position', hole: false },
+  opts: { dir: 'position' | 'geoDir'; hole?: { value: number }; haze?: Haze; layout?: SurfaceLayout } = { dir: 'position' },
 ): void {
   // Each variant needs its own program: by default Three keys it on this function's source text.
-  material.customProgramCacheKey = () => `geographic|${opts.dir}|${opts.hole}|${opts.haze ? 'haze' : ''}|${opts.layout ? 'layout' : ''}`;
+  const layoutKey = opts.layout ? `layout:${opts.layout.key ?? ''}` : '';
+  material.customProgramCacheKey = () => `geographic|${opts.dir}|${opts.hole ? 'hole' : ''}|${opts.haze ? 'haze' : ''}|${layoutKey}`;
   const haze = opts.haze;
   const layout = opts.layout;
+  const hole = opts.hole;
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uGeo: { value: geo }, ...detail }, haze?.uniforms ?? {}, layout?.uniforms ?? {});
+    Object.assign(shader.uniforms, { uGeo: { value: geo }, ...detail }, hole ? { uHoleSin2: hole } : {}, haze?.uniforms ?? {}, layout?.uniforms ?? {});
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec3 vGeoDir;${opts.dir === 'geoDir' ? '\nattribute vec3 geoDir;' : ''}${haze ? '\nvarying vec3 vHazeWorld;' : ''}${layout ? '\nvarying vec2 vGroundEN;' : ''}`,
+        `#include <common>\nvarying vec3 vGeoDir;${opts.dir === 'geoDir' ? '\nattribute vec3 geoDir;' : ''}${haze ? '\nvarying vec3 vHazeWorld;' : ''}${layout ? `\nvarying vec2 vGroundEN;\n${layout.vertexHead ?? ''}` : ''}`,
       )
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvGeoDir = ${opts.dir};${layout ? '\nvGroundEN = position.xy;' : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvGeoDir = ${opts.dir};${layout ? `\nvGroundEN = position.xy;${layout.vertex ?? ''}` : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>${haze ? '\nvHazeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       // Drawn after the atmosphere, the surface hazes itself (atmosphere.ts).
       .replace('#include <colorspace_fragment>', haze ? `#include <colorspace_fragment>\n${haze.apply}` : '#include <colorspace_fragment>')
       .replace(
         '#include <clipping_planes_fragment>',
-        opts.hole
+        hole
           ? `#include <clipping_planes_fragment>
-          if (vGeoDir.y > 0.0 && dot(vGeoDir.xz, vGeoDir.xz) < ${HOLE_SIN2.toExponential(10)} * dot(vGeoDir, vGeoDir)) discard;`
+          if (vGeoDir.y > 0.0 && dot(vGeoDir.xz, vGeoDir.xz) < uHoleSin2 * dot(vGeoDir, vGeoDir)) discard;`
           : '#include <clipping_planes_fragment>',
       )
       .replace(
@@ -284,6 +304,7 @@ function sampleGeographic(
         `#include <common>
         ${haze ? `varying vec3 vHazeWorld;\n${haze.head}` : ''}
         ${layout ? `varying vec2 vGroundEN;\n${layout.head}` : ''}
+        ${hole ? 'uniform float uHoleSin2;' : ''}
         varying vec3 vGeoDir;
         uniform mat3 uGeo;
         uniform sampler2D uDetail;
@@ -314,11 +335,14 @@ function sampleGeographic(
             vec4 fine = textureGrad(uDetail, duv, vec2(dux, dFdx(v)) * scale, vec2(duy, dFdy(v)) * scale);
             geoTexel = mix(geoTexel, fine, w);
           }
-          ${layout ? layout.apply : ''}
+        #endif
+        ${layout ? layout.apply : ''}
+        #ifdef USE_MAP
           diffuseColor *= geoTexel;
         #endif`,
       )
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${layout ? `\n${layout.roughness}` : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${layout?.normal ? `\n${layout.normal}` : ''}`)
       // On the pad's ground (the variant with haze), the day-side glow follows the relief.
       .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance *= geoTexel.rgb;${haze ? RELIEF_GLOW : ''}`);
   };
@@ -337,7 +361,7 @@ export function createBodies(
   /** 2D map: lightened Moon (mixed with white, no new hues) and a more visible orbit. */
   contrast = false,
   textures: BodyTextures | null = null,
-  pad: { haze: Haze; layout?: SurfaceLayout } | null = null,
+  pad: { haze: Haze; layout?: SurfaceLayout; ocean?: SurfaceLayout } | null = null,
 ): BodyMeshes {
   const padCentered = pad !== null;
   const group = new THREE.Group();
@@ -357,8 +381,9 @@ export function createBodies(
   // new hues) so the terminator reads. Not the Moon: its dark side stays dark.
   const earthMat = make(colors.earth, EARTH_NIGHT_GLOW, EARTH_DAY_LIFT);
   const moonMat = make(moonColor);
-  // The pad's ground: the same lit material as Earth, so the two blend at its edge.
+  // The pad's ground and the sea patch: the same lit material as Earth, so they blend at their edge.
   const groundMat = padCentered ? make(colors.earth, EARTH_NIGHT_GLOW, EARTH_DAY_LIFT).lit : null;
+  const oceanMat = pad?.ocean ? make(colors.earth, EARTH_NIGHT_GLOW, EARTH_DAY_LIFT).lit : null;
   const earthDepthMaterial = new THREE.MeshBasicMaterial({ colorWrite: false });
   const earth: THREE.Mesh = new THREE.Mesh(earthGeometry, earthMat.flat);
   const moon: THREE.Mesh = new THREE.Mesh(geometry, moonMat.flat);
@@ -392,14 +417,23 @@ export function createBodies(
     uDetailFade: { value: EARTH_DETAIL.fade * rad },
     uDetailOn: { value: 0 },
   };
+  // Geographic directions: the fixed one of the pad's frame (the ground), Earth's mesh's (the same,
+  // times the rotation that puts its pole on the sea patch while it is recentered there) and the sea
+  // patch's own axes'. The materials share these matrices, so changing them needs no recompile.
+  const geo = earthGeoMatrix();
+  const earthGeo = geo.clone();
+  const oceanGeo = geo.clone();
+  const hole = { value: HOLE_SIN2 };
   if (textures || padCentered) {
-    const geo = earthGeoMatrix();
-    const opts = { dir: 'position', hole: padCentered } as const;
-    sampleGeographic(earthMat.flat, geo, detail, opts);
-    sampleGeographic(earthMat.lit, geo, detail, opts);
-    if (padCentered) sampleGeographic(earthDepthMaterial, geo, detail, opts);
-    if (groundMat && pad) sampleGeographic(groundMat, geo, detail, { dir: 'geoDir', hole: false, haze: pad.haze, layout: pad.layout });
+    const opts = { dir: 'position', hole: padCentered ? hole : undefined } as const;
+    sampleGeographic(earthMat.flat, earthGeo, detail, opts);
+    sampleGeographic(earthMat.lit, earthGeo, detail, opts);
+    if (padCentered) sampleGeographic(earthDepthMaterial, earthGeo, detail, opts);
+    if (groundMat && pad) sampleGeographic(groundMat, geo, detail, { dir: 'geoDir', haze: pad.haze, layout: pad.layout });
+    if (oceanMat && pad) sampleGeographic(oceanMat, oceanGeo, detail, { dir: 'geoDir', haze: pad.haze, layout: pad.ocean });
   }
+  const rotation3 = new THREE.Matrix3();
+  const rotation4 = new THREE.Matrix4();
   const size = textures?.size ?? '2k';
   if (textures?.detail) {
     load(EARTH_DETAIL.name, (texture) => {
@@ -408,13 +442,14 @@ export function createBodies(
     });
   }
   load(`earth-day-${size}`, (texture) => {
-    for (const m of [earthMat.flat, earthMat.lit, ...(groundMat ? [groundMat] : [])]) {
+    for (const m of [earthMat.flat, earthMat.lit, ...(groundMat ? [groundMat] : []), ...(oceanMat ? [oceanMat] : [])]) {
       m.map = texture;
       m.color.set(0xffffff);
       m.needsUpdate = true;
     }
     earthMat.lit.emissive.set(0xffffff);
     groundMat?.emissive.set(0xffffff);
+    oceanMat?.emissive.set(0xffffff);
   });
   load(`moon-color-${size}`, (texture) => {
     for (const m of [moonMat.flat, moonMat.lit]) {
@@ -464,12 +499,23 @@ export function createBodies(
     },
     earthDepthMaterial,
     groundMaterial: groundMat,
+    oceanMaterial: oceanMat,
+    setMeshCenter(rotation, holeKm) {
+      rotation3.setFromMatrix4(rotation4.makeRotationFromQuaternion(rotation));
+      earthGeo.multiplyMatrices(geo, rotation3);
+      hole.value = holeSin2(holeKm);
+    },
+    setOceanFrame(east, north, up) {
+      rotation3.set(east.x, north.x, up.x, east.y, north.y, up.y, east.z, north.z, up.z);
+      oceanGeo.multiplyMatrices(geo, rotation3);
+    },
     dispose() {
       disposed = true;
       for (const t of loaded) t.dispose();
       for (const g of new Set([geometry, earthGeometry, orbitGeometry, eiGeometry, soiGeometry])) g.dispose();
       for (const m of [orbitMaterial, eiMaterial, soiMaterial, earthDepthMaterial]) m.dispose();
       groundMat?.dispose();
+      oceanMat?.dispose();
       for (const m of [earthMat, moonMat]) {
         m.flat.dispose();
         m.lit.dispose();

@@ -13,6 +13,7 @@ import { G0, totalMass } from '../../../sim/vehicle';
 import { useT } from '../../i18n';
 import { act, getPanelUi, setPanelUi, usePanelUi } from '../../store';
 import { BurnBlock, atpReady, burnSummary } from './Burn';
+import { GUIDANCE_KEY, bankText, entryReadings } from './entryData';
 import type { SoftAction } from './index';
 
 const DEG = 180 / Math.PI;
@@ -256,6 +257,32 @@ function AttitudeBall({ body, frame: ref, cmd, prograde, roll, pitch, yaw }: {
   );
 }
 
+/**
+ * Entry block of the PFD (from the CM/SM separation, without a burn): the bank as the main reading,
+ * actual and commanded (magenta), with the guidance state and the load.
+ */
+function EntryBlock({ s }: { s: SimState }): JSX.Element {
+  const t = useT();
+  const r = entryReadings(s);
+  return (
+    <div className="burn-block entry-block">
+      <div className="bb-head">
+        <span className="bb-id">{t('fe.bank')}</span>
+        <span className="bb-status burn">{t(GUIDANCE_KEY[r.guidance])}</span>
+      </div>
+      <div className="eb-bank">
+        <span className="eb-now">{bankText(r.bank)}°</span>
+        {r.bankCmd !== null && <span className="cmd">{bankText(r.bankCmd)}°</span>}
+      </div>
+      <div className="row">
+        <span className="lbl">{t('pg.gMax')}</span>
+        <span className={r.gMax > 4 ? 'warn' : 'val'}>{formatNumber(r.gMax, 1)}</span>
+        <span className="unit">g</span>
+      </div>
+    </div>
+  );
+}
+
 function Readout({ label, value, unit, cls = 'val' }: { label: string; value: string; unit?: string; cls?: string }): JSX.Element {
   return (
     <div className="row">
@@ -340,11 +367,15 @@ export function Pfd({ s }: { s: SimState }): JSX.Element {
         />
       </div>
       <div className="pfd-side">
-        <BurnBlock s={s} burn={burn} compact />
+        {s.vehicle.cmSeparated && !s.burn ? <EntryBlock s={s} /> : <BurnBlock s={s} burn={burn} compact />}
         <div className="rows">
           <Readout label="In Att" value={error < ATTITUDE_TOLERANCE ? '✓' : '—'} cls={error < ATTITUDE_TOLERANCE ? 'on-green' : 'val dim'} />
           <Readout label={t('pg.attErr')} value={formatNumber(error * DEG, 1)} unit="°" cls={error < ATTITUDE_TOLERANCE ? 'val' : 'warn'} />
-          <Readout label={t('pg.accel')} value={formatNumber(f ? f.thrustAccel / G0 : 0, 2)} unit="g" />
+          {s.vehicle.cmSeparated && !s.burn ? (
+            <Readout label={t('pg.load')} value={formatNumber(f ? f.gx : 0, 2)} unit="g" />
+          ) : (
+            <Readout label={t('pg.accel')} value={formatNumber(f ? f.thrustAccel / G0 : 0, 2)} unit="g" />
+          )}
           <Readout label={t('pg.thrust')} value={formatNumber(f ? f.thrust / 1000 : 0, 0)} unit="kN" />
           <Readout label={t('pg.mass')} value={formatNumber(totalMass(s.vehicle, s.propulsion.prop) / 1000, 1)} unit="t" />
           {altitude < 200 && <Readout label={t('pg.dynQ')} value={formatNumber(f ? f.q / 1000 : 0, 1)} unit="kPa" />}
